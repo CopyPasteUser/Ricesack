@@ -1103,31 +1103,30 @@ fn paint_arc_sector(
     fill: Color32,
     stroke_color: Color32,
 ) {
-    let steps = ((a1 - a0).abs() * 14.0).ceil().clamp(3.0, 48.0) as usize;
-    let mut pts = Vec::with_capacity((steps + 1) * 2);
+    let steps = ((a1 - a0).abs() * 18.0).ceil().clamp(4.0, 64.0) as usize;
+    let mut mesh = egui::Mesh::default();
     for i in 0..=steps {
         let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-        pts.push(Pos2::new(center.x + r1 * a.cos(), center.y + r1 * a.sin()));
+        let (sa, ca) = a.sin_cos();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(center.x + r0 * ca, center.y + r0 * sa),
+            uv: egui::epaint::WHITE_UV,
+            color: fill,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(center.x + r1 * ca, center.y + r1 * sa),
+            uv: egui::epaint::WHITE_UV,
+            color: fill,
+        });
     }
-    for i in (0..=steps).rev() {
-        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
-        pts.push(Pos2::new(center.x + r0 * a.cos(), center.y + r0 * a.sin()));
+    for i in 0..steps as u32 {
+        let i0 = i * 2;
+        let i1 = i0 + 1;
+        let i2 = i0 + 2;
+        let i3 = i0 + 3;
+        mesh.indices.extend_from_slice(&[i0, i1, i2, i1, i3, i2]);
     }
-    // Convex decomposition as quad strips avoids concave polygon artifacts.
-    let mut idx = 0;
-    while idx < steps {
-        let a = a0 + (a1 - a0) * (idx as f32 / steps as f32);
-        let b = a0 + (a1 - a0) * ((idx + 1) as f32 / steps as f32);
-        let quad = vec![
-            Pos2::new(center.x + r0 * a.cos(), center.y + r0 * a.sin()),
-            Pos2::new(center.x + r1 * a.cos(), center.y + r1 * a.sin()),
-            Pos2::new(center.x + r1 * b.cos(), center.y + r1 * b.sin()),
-            Pos2::new(center.x + r0 * b.cos(), center.y + r0 * b.sin()),
-        ];
-        painter.add(egui::Shape::convex_polygon(quad, fill, Stroke::NONE));
-        idx += 1;
-    }
-    let _ = pts;
+    painter.add(egui::Shape::mesh(mesh));
     painter.line_segment(
         [
             Pos2::new(center.x + r0 * a0.cos(), center.y + r0 * a0.sin()),
