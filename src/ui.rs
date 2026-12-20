@@ -195,12 +195,25 @@ impl Env {
         tr(self.lang, key)
     }
 
+    /// Section titles are shouted in the Phantom skin; user data never is.
+    fn heading(&self, text: &str) -> String {
+        if self.skin == Theme::Phantom {
+            text.to_uppercase()
+        } else {
+            text.to_owned()
+        }
+    }
+
     fn german(&self) -> bool {
         self.lang == Lang::De
     }
 
     fn rounding(&self) -> u8 {
-        if self.skin == Theme::Macos { 5 } else { 2 }
+        match self.skin {
+            Theme::Macos => 5,
+            Theme::Phantom => 0,
+            _ => 2,
+        }
     }
 }
 
@@ -229,6 +242,7 @@ pub struct RicesackApp {
     system_dark: Option<bool>,
     initial_scheme_rx: Option<mpsc::Receiver<Option<bool>>>,
     _scheme_watcher: system_scheme::Watcher,
+    was_focused: bool,
 
     root_path: Option<PathBuf>,
     phase: Phase,
@@ -321,6 +335,7 @@ impl RicesackApp {
             system_dark,
             initial_scheme_rx: Some(initial_scheme_rx),
             _scheme_watcher: system_scheme::Watcher::start(ctx.clone()),
+            was_focused: true,
             root_path: None,
             phase: Phase::Empty,
             view: View::new(),
@@ -409,7 +424,23 @@ impl RicesackApp {
         skin::apply_visuals(ctx, self.skin, self.dark);
     }
 
+    /// Re-detects the active rice (cheap, event driven) and re-applies the
+    /// skin only when the resolved skin actually changed.
+    fn refresh_skin(&mut self, ctx: &egui::Context) {
+        let next = self.settings.theme.resolve(config::detect_rice());
+        if next != self.skin {
+            self.skin = next;
+            self.apply_theme_and_dark(ctx);
+            ctx.request_repaint();
+        }
+    }
+
     fn poll_async(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        if focused && !self.was_focused {
+            self.refresh_skin(ctx);
+        }
+        self.was_focused = focused;
         if let Some(rx) = &self.initial_scheme_rx {
             match rx.try_recv() {
                 Ok(detected) => {
@@ -433,6 +464,7 @@ impl RicesackApp {
             }
         }
         if let Some(dark) = self._scheme_watcher.take_change() {
+            self.refresh_skin(ctx);
             self.system_dark = Some(dark);
             let next =
                 Self::compute_dark(self.skin, self.settings.appearance, self.system_dark, ctx);
@@ -1462,7 +1494,7 @@ fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 fn empty_view(ui: &mut Ui, env: Env, act: &mut Actions) {
     card(ui, |ui| {
         ui.label(
-            RichText::new(env.t("Nothing scanned yet"))
+            RichText::new(env.heading(env.t("Nothing scanned yet")))
                 .size(20.0)
                 .strong()
                 .color(env.p.text),
@@ -1504,7 +1536,12 @@ fn scanning_view(
         } else {
             env.t("Scanning...")
         };
-        ui.label(RichText::new(title).size(18.0).strong().color(env.p.text));
+        ui.label(
+            RichText::new(env.heading(title))
+                .size(18.0)
+                .strong()
+                .color(env.p.text),
+        );
         ui.add_space(6.0);
         ui.label(
             RichText::new(format!(
@@ -1559,7 +1596,7 @@ fn scanning_view(
 fn error_view(ui: &mut Ui, env: Env, res: &ScanResult, act: &mut Actions) {
     card(ui, |ui| {
         ui.label(
-            RichText::new(env.t("Could not scan this folder"))
+            RichText::new(env.heading(env.t("Could not scan this folder")))
                 .size(20.0)
                 .strong()
                 .color(env.p.error),
@@ -1859,9 +1896,9 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                 let is_sel = selected == Some(id);
                 let hot = resp.hovered() || hover == Some(id);
                 if is_sel {
-                    ui.painter().rect_filled(rect, CornerRadius::same(2), p.sel_bg);
+                    ui.painter().rect_filled(rect, CornerRadius::same(env.rounding()), p.sel_bg);
                 } else if hot {
-                    ui.painter().rect_filled(rect, CornerRadius::same(2), p.hover);
+                    ui.painter().rect_filled(rect, CornerRadius::same(env.rounding()), p.hover);
                 }
                 let fg = if is_sel { p.sel_fg } else { p.text };
                 let sub = if is_sel { p.sel_fg } else { p.subtle };
@@ -1874,12 +1911,12 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                 if n.kind() == Kind::File {
                     ui.painter().rect_stroke(
                         sw,
-                        CornerRadius::same(2),
+                        CornerRadius::same(env.rounding()),
                         Stroke::new(1.5_f32, color),
                         StrokeKind::Inside,
                     );
                 } else {
-                    ui.painter().rect_filled(sw, CornerRadius::same(2), color);
+                    ui.painter().rect_filled(sw, CornerRadius::same(env.rounding()), color);
                 }
                 let label = node_label(env, tree, id);
                 let (galley, cut) = elided(
@@ -1906,7 +1943,7 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                     );
                     ui.painter().rect_filled(
                         track,
-                        CornerRadius::same(2),
+                        CornerRadius::same(env.rounding()),
                         if is_sel {
                             p.sel_fg.gamma_multiply(0.35)
                         } else {
@@ -1926,7 +1963,7 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                     );
                     ui.painter().rect_filled(
                         fill,
-                        CornerRadius::same(2),
+                        CornerRadius::same(env.rounding()),
                         if is_sel { p.sel_fg } else { p.accent },
                     );
                 }

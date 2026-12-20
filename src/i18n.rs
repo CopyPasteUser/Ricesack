@@ -167,6 +167,7 @@ static German: &[(&str, &str)] = &[
         "A small riceable disk usage analyzer for RiceBowl.",
         "Eine kleine, riceable Speicherplatz-Analyse für RiceBowl.",
     ),
+    ("Phantom", "Phantom"),
     (
         "The Luna skin has no dark variant, like Windows XP.",
         "Die Luna-Darstellung hat wie Windows XP keine dunkle Variante.",

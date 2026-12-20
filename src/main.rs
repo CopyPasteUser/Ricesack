@@ -15,7 +15,7 @@ ENVIRONMENT
   RICESACK_TRACE_STARTUP=1      print the time to the first frame to stderr
 
 RICEBOWL
-  Export RICEBOWL_RICE=<windows10|luna|macos> to pick a skin. Without it the
+  Export RICEBOWL_RICE=<windows10|luna|macos|phantom> to pick a skin. Without it the
   skin follows the active RiceBowl rice. RICEBOWL_COLOR_SCHEME=prefer-dark turns
   on the dark appearance while it is set to Automatic.
   Settings: ~/.config/ricesack/config.toml

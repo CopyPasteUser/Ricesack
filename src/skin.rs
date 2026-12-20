@@ -114,6 +114,46 @@ pub fn palette(skin: Theme, dark: bool) -> Palette {
             error: rgb(0xA00000),
             radius: 3,
         },
+        (Theme::Phantom, true) => Palette {
+            dark: true,
+            chrome: rgb(0x0A0A0C),
+            menu_bar: rgb(0x0A0A0C),
+            canvas_bg: rgb(0x0A0A0C),
+            panel_bg: rgb(0x141418),
+            text: Color32::WHITE,
+            subtle: rgb(0xB8B8C0),
+            border: Color32::WHITE,
+            sel_bg: rgb(0xD90416),
+            sel_fg: Color32::WHITE,
+            hover: rgb(0xFF1F33),
+            menu_bg: rgb(0x141418),
+            menu_hl: rgb(0xD90416),
+            menu_hl_text: Color32::WHITE,
+            status_bg: rgb(0x141418),
+            accent: rgb(0xD90416),
+            error: rgb(0xFF1F33),
+            radius: 0,
+        },
+        (Theme::Phantom, false) => Palette {
+            dark: false,
+            chrome: rgb(0xF5F5F5),
+            menu_bar: rgb(0xF5F5F5),
+            canvas_bg: rgb(0xF5F5F5),
+            panel_bg: Color32::WHITE,
+            text: rgb(0x0A0A0C),
+            subtle: rgb(0x4A4A52),
+            border: rgb(0x0A0A0C),
+            sel_bg: rgb(0xD90416),
+            sel_fg: Color32::WHITE,
+            hover: rgb(0xFF1F33),
+            menu_bg: Color32::WHITE,
+            menu_hl: rgb(0xD90416),
+            menu_hl_text: Color32::WHITE,
+            status_bg: Color32::WHITE,
+            accent: rgb(0xD90416),
+            error: rgb(0xD90416),
+            radius: 0,
+        },
         (Theme::Macos, false) => Palette {
             dark: false,
             chrome: rgb(0xECECEC),
@@ -264,6 +304,9 @@ pub fn apply_visuals(ctx: &egui::Context, skin: Theme, dark: bool) {
     visuals.selection.bg_fill = p.sel_bg;
     visuals.selection.stroke = Stroke::new(1.0_f32, p.sel_fg);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border);
+    if skin == Theme::Phantom {
+        phantom_visuals(&mut visuals, &p);
+    }
     visuals.popup_shadow = Shadow {
         offset: [2, 3],
         blur: 6,
@@ -286,6 +329,36 @@ pub fn apply_visuals(ctx: &egui::Context, skin: Theme, dark: bool) {
             }
         }
     });
+}
+
+/// Hard-contour noir styling: square corners, 1 px borders, red selection.
+fn phantom_visuals(visuals: &mut egui::Visuals, p: &Palette) {
+    let hard = Stroke::new(1.0_f32, p.border);
+    visuals.window_corner_radius = CornerRadius::ZERO;
+    visuals.menu_corner_radius = CornerRadius::ZERO;
+    visuals.window_shadow = Shadow::NONE;
+    visuals.popup_shadow = Shadow::NONE;
+    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.noninteractive.bg_stroke = hard;
+    visuals.widgets.noninteractive.bg_fill = p.panel_bg;
+    for w in [&mut visuals.widgets.inactive, &mut visuals.widgets.open] {
+        w.bg_fill = p.panel_bg;
+        w.weak_bg_fill = p.panel_bg;
+        w.bg_stroke = hard;
+        w.corner_radius = CornerRadius::ZERO;
+    }
+    let hovered = &mut visuals.widgets.hovered;
+    hovered.bg_fill = p.hover;
+    hovered.weak_bg_fill = p.hover;
+    hovered.bg_stroke = Stroke::new(2.0_f32, p.border);
+    hovered.fg_stroke.color = Color32::WHITE;
+    hovered.corner_radius = CornerRadius::ZERO;
+    let active = &mut visuals.widgets.active;
+    active.bg_fill = p.accent;
+    active.weak_bg_fill = p.accent;
+    active.bg_stroke = Stroke::new(2.0_f32, if p.dark { Color32::WHITE } else { p.border });
+    active.fg_stroke.color = Color32::WHITE;
+    active.corner_radius = CornerRadius::ZERO;
 }
 
 pub fn menu_bar_style(skin: Theme, dark: bool) -> StyleModifier {
@@ -337,5 +410,41 @@ mod tests {
         assert!(palette(Theme::Windows10, true).dark);
         assert!(palette(Theme::Macos, true).dark);
         assert!(!palette(Theme::Luna, true).dark, "XP had no dark mode");
+        assert!(palette(Theme::Phantom, true).dark);
+        assert!(!palette(Theme::Phantom, false).dark);
+    }
+
+    #[test]
+    fn phantom_palette_matches_spec() {
+        let d = palette(Theme::Phantom, true);
+        assert_eq!(d.canvas_bg, rgb(0x0A0A0C));
+        assert_eq!(d.panel_bg, rgb(0x141418));
+        assert_eq!(d.border, Color32::WHITE);
+        assert_eq!(d.sel_bg, rgb(0xD90416));
+        assert_eq!(d.sel_fg, Color32::WHITE);
+        assert_eq!(d.subtle, rgb(0xB8B8C0));
+        let l = palette(Theme::Phantom, false);
+        assert_eq!(l.canvas_bg, rgb(0xF5F5F5));
+        assert_eq!(l.panel_bg, Color32::WHITE);
+        assert_eq!(l.border, rgb(0x0A0A0C));
+        assert_eq!(l.text, rgb(0x0A0A0C));
+        assert_eq!(l.subtle, rgb(0x4A4A52));
+        assert_eq!((d.radius, l.radius), (0, 0));
+    }
+
+    #[test]
+    fn phantom_visuals_are_square_and_red() {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            apply_visuals(&ctx, Theme::Phantom, dark);
+            let v = ctx.style().visuals.clone();
+            assert_eq!(v.selection.bg_fill, rgb(0xD90416));
+            assert_eq!(v.widgets.active.bg_fill, rgb(0xD90416));
+            assert_eq!(v.widgets.inactive.corner_radius, CornerRadius::ZERO);
+            assert_eq!(v.widgets.hovered.corner_radius, CornerRadius::ZERO);
+            assert_eq!(v.window_corner_radius, CornerRadius::ZERO);
+            assert_eq!(v.panel_fill, palette(Theme::Phantom, dark).chrome);
+            assert!(v.widgets.inactive.bg_stroke.width >= 1.0);
+        }
     }
 }
