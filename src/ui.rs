@@ -246,6 +246,14 @@ pub fn app_icon() -> Option<egui::IconData> {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/ricesack-128.png")).ok()
 }
 
+fn root_label(env: Env, root: &std::path::Path) -> String {
+    if home_dir().is_some_and(|h| h == root) {
+        env.t("Home").to_owned()
+    } else {
+        root.display().to_string()
+    }
+}
+
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -921,15 +929,16 @@ impl RicesackApp {
                 .enumerate()
                 .map(|(i, &id)| {
                     if i == 0 {
-                        root.display().to_string()
+                        root_label(env, root)
                     } else {
                         res.tree.name(id).into_owned()
                     }
                 })
                 .collect(),
-            _ => vec![root.display().to_string()],
+            _ => vec![root_label(env, root)],
         };
         let navigable = matches!(&self.phase, Phase::Ready(r) if r.root_error.is_none());
+        let budget = ctx.content_rect().width() - 24.0;
         egui::TopBottomPanel::top("rs-crumbs")
             .exact_height(28.0)
             .frame(
@@ -947,7 +956,41 @@ impl RicesackApp {
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             let last = segments.len() - 1;
+                            let widths: Vec<f32> = segments
+                                .iter()
+                                .map(|s| s.chars().count() as f32 * 7.5 + 26.0)
+                                .collect();
+                            let mut tail = 1usize;
+                            if widths.iter().sum::<f32>() > budget && last >= 2 {
+                                tail = 2;
+                                while tail < last
+                                    && widths[0] + 30.0 + widths[tail..].iter().sum::<f32>()
+                                        > budget
+                                {
+                                    tail += 1;
+                                }
+                            }
                             for (i, seg) in segments.iter().enumerate() {
+                                if i >= 1 && i < tail {
+                                    if i == 1 {
+                                        ui.label(RichText::new("›").color(p.subtle));
+                                        let r = ui.add(
+                                            egui::Button::new(RichText::new("…").color(p.accent))
+                                                .frame(false),
+                                        );
+                                        r.widget_info(|| {
+                                            WidgetInfo::labeled(
+                                                WidgetType::Button,
+                                                true,
+                                                env.t("Parent folders"),
+                                            )
+                                        });
+                                        if r.clicked() {
+                                            act.truncate = Some(tail);
+                                        }
+                                    }
+                                    continue;
+                                }
                                 if i > 0 {
                                     ui.label(RichText::new("›").color(p.subtle));
                                 }
@@ -1479,6 +1522,33 @@ fn error_view(ui: &mut Ui, env: Env, res: &ScanResult, act: &mut Actions) {
 
 // ----- list ----------------------------------------------------------------------------
 
+/// Lay out `text` on one line, shortened with an ellipsis to fit `max_w`.
+fn elided(
+    painter: &egui::Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> (std::sync::Arc<egui::Galley>, bool) {
+    let full = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if full.size().x <= max_w {
+        return (full, false);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let t: String = chars[..mid].iter().collect::<String>() + "…";
+        if painter.layout_no_wrap(t, font.clone(), color).size().x <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let t: String = chars[..lo].iter().collect::<String>() + "…";
+    (painter.layout_no_wrap(t, font, color), true)
+}
+
 fn node_label(env: Env, tree: &Tree, id: u32) -> String {
     let n = tree.node(id);
     match n.kind() {
@@ -1538,8 +1608,8 @@ fn cols(l: f32, r: f32) -> Cols {
     x = size.0 - 8.0;
     let pct = (x - 46.0, x);
     x = pct.0 - 6.0;
-    let bar = (w >= 470.0).then(|| {
-        let c = (x - 70.0, x);
+    let bar = (w >= 300.0).then(|| {
+        let c = (x - if w >= 470.0 { 70.0 } else { 52.0 }, x);
         x = c.0 - 8.0;
         c
     });
@@ -1746,16 +1816,17 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                     ui.painter().rect_filled(sw, CornerRadius::same(2), color);
                 }
                 let label = node_label(env, tree, id);
-                let name_clip = Rect::from_min_max(
-                    Pos2::new(c.name.0, rect.top()),
-                    Pos2::new(c.name.1, rect.bottom()),
-                );
-                ui.painter().with_clip_rect(name_clip).text(
-                    Pos2::new(c.name.0, rect.center().y),
-                    Align2::LEFT_CENTER,
+                let (galley, cut) = elided(
+                    ui.painter(),
                     &label,
                     FontId::proportional(13.0),
                     if n.kind() == Kind::Other { sub } else { fg },
+                    c.name.1 - c.name.0,
+                );
+                ui.painter().galley(
+                    Pos2::new(c.name.0, rect.center().y - galley.size().y / 2.0),
+                    galley,
+                    fg,
                 );
                 let frac = if node.size > 0 {
                     n.size as f64 / node.size as f64
@@ -1770,13 +1841,28 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                     ui.painter().rect_filled(
                         track,
                         CornerRadius::same(2),
-                        p.border.gamma_multiply(if is_sel { 0.9 } else { 0.5 }),
+                        if is_sel {
+                            p.sel_fg.gamma_multiply(0.35)
+                        } else {
+                            p.border.gamma_multiply(0.6)
+                        },
                     );
                     let fill = Rect::from_min_size(
                         track.min,
-                        Vec2::new((track.width() * frac as f32).max(1.0), track.height()),
+                        Vec2::new(
+                            if frac > 0.0 {
+                                (track.width() * frac as f32).max(1.0)
+                            } else {
+                                0.0
+                            },
+                            track.height(),
+                        ),
                     );
-                    ui.painter().rect_filled(fill, CornerRadius::same(2), color);
+                    ui.painter().rect_filled(
+                        fill,
+                        CornerRadius::same(2),
+                        if is_sel { p.sel_fg } else { p.accent },
+                    );
                 }
                 let small = FontId::proportional(12.0);
                 ui.painter().text(
@@ -1832,7 +1918,9 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                 if resp.double_clicked() && !n.is_dir() {
                     act.open = Some(Some(id));
                 }
-                let resp = if n.kind() == Kind::Other {
+                let resp = if cut && n.kind() != Kind::Other {
+                    resp.on_hover_text(&label)
+                } else if n.kind() == Kind::Other {
                     resp.on_hover_text(env.t(
                         "Smaller files are grouped to save memory. Their count and total size are exact.",
                     ))
@@ -2002,23 +2090,34 @@ fn chart_ui(
                     ),
                     StrokeKind::Inside,
                 );
-                if r.width() > 64.0 && r.height() > 30.0 {
+                if r.width() > 40.0 && r.height() > 30.0 {
                     let clip = painter.with_clip_rect(r);
-                    clip.text(
-                        r.left_top() + Vec2::new(8.0, 12.0),
-                        Align2::LEFT_CENTER,
-                        node_label(env, tree, id),
+                    let max_w = r.width() - 14.0;
+                    let (g1, _) = elided(
+                        &painter,
+                        &node_label(env, tree, id),
                         FontId::proportional(12.5),
+                        Color32::WHITE,
+                        max_w,
+                    );
+                    clip.galley(
+                        r.left_top() + Vec2::new(8.0, 12.0 - g1.size().y / 2.0),
+                        g1,
                         Color32::WHITE,
                     );
                     if r.height() > 46.0 {
-                        clip.text(
-                            r.left_top() + Vec2::new(8.0, 29.0),
-                            Align2::LEFT_CENTER,
+                        let g2 = painter.layout_no_wrap(
                             format_size(tree.node(id).size, env.german()),
                             FontId::proportional(11.0),
                             Color32::from_white_alpha(225),
                         );
+                        if g2.size().x <= max_w {
+                            clip.galley(
+                                r.left_top() + Vec2::new(8.0, 29.0 - g2.size().y / 2.0),
+                                g2,
+                                Color32::WHITE,
+                            );
+                        }
                     }
                 }
             }

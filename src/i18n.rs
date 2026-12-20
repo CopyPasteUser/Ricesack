@@ -93,6 +93,7 @@ static German: &[(&str, &str)] = &[
     ("List", "Liste"),
     ("Chart", "Diagramm"),
     ("Folders", "Ordner"),
+    ("Parent folders", "Übergeordnete Ordner"),
     ("Elapsed", "Verstrichene Zeit"),
     ("items not readable", "Elemente nicht lesbar"),
     ("permission denied", "Zugriff verweigert"),
