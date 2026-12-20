@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Simplified RiceSack icon for 16 and 24 px. -->
+  <rect x="1" y="1" width="22" height="22" rx="5.5" fill="#15365d"/>
+  <path d="M9.5 4.2h5L13.5 7h-3Z" fill="#d0eaff"/>
+  <path d="M9.8 6.8h4.4C17.8 8.6 19.2 12.2 18.5 16c-.4 2.2-2.2 3.5-6.5 3.5S5.9 18.2 5.5 16c-.7-3.8.7-7.4 4.3-9.2Z" fill="#e4f3fd"/>
+  <rect x="8.8" y="6.2" width="6.4" height="1.8" rx=".9" fill="#2878ca"/>
+  <path d="M12 13.5V9.8A3.7 3.7 0 0 1 15.4 15Z" fill="#5caeea"/>
+  <path d="M12 13.5L15.4 15A3.7 3.7 0 0 1 8.8 15.3Z" fill="#1a65af"/>
+  <circle cx="12" cy="13.5" r="1.4" fill="#f8fdff"/>
+</svg>

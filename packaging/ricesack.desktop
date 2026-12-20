@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=RiceSack
+GenericName=Disk Usage Analyzer
+GenericName[de]=Speicherplatz-Analyse
+Comment=A lightweight riceable disk usage analyzer
+Comment[de]=Eine schlanke, riceable Speicherplatz-Analyse
+Exec=ricesack %f
+Icon=ricesack
+Terminal=false
+Categories=System;Utility;
+Keywords=disk;usage;storage;space;treemap;sunburst;analyzer;
+StartupNotify=true
+StartupWMClass=ricesack
