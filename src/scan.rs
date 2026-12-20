@@ -572,7 +572,7 @@ pub fn format_percent(fraction: f64, german: bool) -> String {
     let s = if fraction > 0.0 && fraction < 0.001 {
         "<0.1 %".to_owned()
     } else {
-        format!("{:.1}%", fraction * 100.0)
+        format!("{:.1} %", fraction * 100.0)
     };
     if german { s.replace('.', ",") } else { s }
 }
@@ -750,9 +750,11 @@ mod tests {
         assert_eq!(format_count(1_234_567, true), "1.234.567");
         assert_eq!(format_count(12, false), "12");
         assert_eq!(format_exact(1500, true), "1.500 B");
-        assert_eq!(format_percent(0.125, true), "12,5%");
+        assert_eq!(format_percent(0.125, true), "12,5 %");
         assert_eq!(format_percent(0.0004, true), "<0,1 %");
         assert_eq!(format_percent(0.0004, false), "<0.1 %");
-        assert_eq!(format_percent(0.0, false), "0.0%");
+        assert_eq!(format_percent(0.017, false), "1.7 %");
+        assert_eq!(format_percent(0.017, true), "1,7 %");
+        assert_eq!(format_percent(0.0, false), "0.0 %");
     }
 }

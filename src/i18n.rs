@@ -93,6 +93,7 @@ static German: &[(&str, &str)] = &[
     ("List", "Liste"),
     ("Chart", "Diagramm"),
     ("Folders", "Ordner"),
+    ("Rescan from here", "Ab hier neu scannen"),
     ("Parent folders", "Übergeordnete Ordner"),
     ("Elapsed", "Verstrichene Zeit"),
     ("items not readable", "Elemente nicht lesbar"),

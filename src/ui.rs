@@ -216,6 +216,7 @@ struct Actions {
     copy: Option<Option<u32>>,
     cancel: bool,
     rescan: bool,
+    scan_path: Option<PathBuf>,
     scan_home: bool,
     scan_dialog: bool,
 }
@@ -246,12 +247,34 @@ pub fn app_icon() -> Option<egui::IconData> {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/ricesack-128.png")).ok()
 }
 
-fn root_label(env: Env, root: &std::path::Path) -> String {
-    if home_dir().is_some_and(|h| h == root) {
-        env.t("Home").to_owned()
-    } else {
-        root.display().to_string()
+enum Seg {
+    /// A folder above the scan root: clicking starts a new scan there.
+    Rescan(PathBuf),
+    /// Keep this many entries of the navigation stack.
+    Tree(usize),
+}
+
+/// Folders above `root`, outermost first, starting at `home` when the root lies below it.
+fn ancestor_crumbs(
+    root: &std::path::Path,
+    home: Option<&std::path::Path>,
+    home_label: &str,
+) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for a in root.ancestors().skip(1) {
+        let label = if home == Some(a) {
+            home_label.to_owned()
+        } else {
+            a.file_name()
+                .map_or_else(|| "/".to_owned(), |n| n.to_string_lossy().into_owned())
+        };
+        out.push((label, a.to_path_buf()));
+        if home == Some(a) {
+            break;
+        }
     }
+    out.reverse();
+    out
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -522,7 +545,7 @@ impl RicesackApp {
         });
     }
 
-    fn apply_actions(&mut self, ctx: &egui::Context, act: Actions) {
+    fn apply_actions(&mut self, ctx: &egui::Context, mut act: Actions) {
         if act.cancel
             && let Phase::Scanning {
                 handle, cancelling, ..
@@ -535,6 +558,10 @@ impl RicesackApp {
             && let Some(home) = home_dir()
         {
             self.start_scan(ctx, home);
+            return;
+        }
+        if let Some(path) = act.scan_path.take() {
+            self.start_scan(ctx, path);
             return;
         }
         if act.rescan
@@ -921,22 +948,33 @@ impl RicesackApp {
             return;
         };
         let p = env.p;
-        let segments: Vec<String> = match &self.phase {
-            Phase::Ready(res) if res.root_error.is_none() => self
-                .view
-                .stack
-                .iter()
-                .enumerate()
-                .map(|(i, &id)| {
-                    if i == 0 {
-                        root_label(env, root)
+        let home = home_dir();
+        let mut segments: Vec<(String, Seg)> =
+            ancestor_crumbs(root, home.as_deref(), env.t("Home"))
+                .into_iter()
+                .map(|(label, path)| (label, Seg::Rescan(path)))
+                .collect();
+        let root_name = root
+            .file_name()
+            .map_or_else(|| "/".to_owned(), |n| n.to_string_lossy().into_owned());
+        let root_name = if home.as_deref() == Some(root.as_path()) {
+            env.t("Home").to_owned()
+        } else {
+            root_name
+        };
+        match &self.phase {
+            Phase::Ready(res) if res.root_error.is_none() => {
+                for (i, &id) in self.view.stack.iter().enumerate() {
+                    let label = if i == 0 {
+                        root_name.clone()
                     } else {
                         res.tree.name(id).into_owned()
-                    }
-                })
-                .collect(),
-            _ => vec![root_label(env, root)],
-        };
+                    };
+                    segments.push((label, Seg::Tree(i + 1)));
+                }
+            }
+            _ => segments.push((root_name, Seg::Tree(1))),
+        }
         let navigable = matches!(&self.phase, Phase::Ready(r) if r.root_error.is_none());
         let budget = ctx.content_rect().width() - 24.0;
         egui::TopBottomPanel::top("rs-crumbs")
@@ -958,7 +996,7 @@ impl RicesackApp {
                             let last = segments.len() - 1;
                             let widths: Vec<f32> = segments
                                 .iter()
-                                .map(|s| s.chars().count() as f32 * 7.5 + 26.0)
+                                .map(|(s, _)| s.chars().count() as f32 * 7.5 + 26.0)
                                 .collect();
                             let mut tail = 1usize;
                             if widths.iter().sum::<f32>() > budget && last >= 2 {
@@ -970,7 +1008,11 @@ impl RicesackApp {
                                     tail += 1;
                                 }
                             }
-                            for (i, seg) in segments.iter().enumerate() {
+                            let activate = |seg: &Seg, act: &mut Actions| match seg {
+                                Seg::Rescan(path) => act.scan_path = Some(path.clone()),
+                                Seg::Tree(n) => act.truncate = Some(*n),
+                            };
+                            for (i, (label, seg)) in segments.iter().enumerate() {
                                 if i >= 1 && i < tail {
                                     if i == 1 {
                                         ui.label(RichText::new("›").color(p.subtle));
@@ -986,7 +1028,7 @@ impl RicesackApp {
                                             )
                                         });
                                         if r.clicked() {
-                                            act.truncate = Some(tail);
+                                            activate(&segments[tail - 1].1, act);
                                         }
                                     }
                                     continue;
@@ -994,10 +1036,34 @@ impl RicesackApp {
                                 if i > 0 {
                                     ui.label(RichText::new("›").color(p.subtle));
                                 }
-                                if i == last || !navigable {
-                                    ui.label(RichText::new(seg).strong().color(p.text));
-                                } else if link_button(ui, p.accent, seg).clicked() {
-                                    act.truncate = Some(i + 1);
+                                match seg {
+                                    Seg::Rescan(_) => {
+                                        let hint = env.t("Rescan from here");
+                                        let r = ui.add(
+                                            egui::Button::new(
+                                                RichText::new(label).italics().color(p.subtle),
+                                            )
+                                            .frame(false),
+                                        );
+                                        r.widget_info(|| {
+                                            WidgetInfo::labeled(
+                                                WidgetType::Button,
+                                                true,
+                                                format!("{label}, {hint}"),
+                                            )
+                                        });
+                                        if r.on_hover_text(hint).clicked() {
+                                            activate(seg, act);
+                                        }
+                                    }
+                                    Seg::Tree(_) if i == last || !navigable => {
+                                        ui.label(RichText::new(label).strong().color(p.text));
+                                    }
+                                    Seg::Tree(_) => {
+                                        if link_button(ui, p.accent, label).clicked() {
+                                            activate(seg, act);
+                                        }
+                                    }
                                 }
                             }
                         });
@@ -2378,5 +2444,19 @@ mod tests {
         v.key = SortKey::Files;
         ensure_order(&mut v, &r.tree, 0);
         assert_eq!(names(&v)[0], "z");
+    }
+
+    #[test]
+    fn ancestor_crumbs_start_at_home_or_root() {
+        use std::path::Path;
+        let under_home =
+            ancestor_crumbs(Path::new("/home/u/a/b"), Some(Path::new("/home/u")), "Home");
+        let labels: Vec<_> = under_home.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, ["Home", "a"]);
+        assert_eq!(under_home[0].1, Path::new("/home/u"));
+        let elsewhere = ancestor_crumbs(Path::new("/srv/x"), Some(Path::new("/home/u")), "Home");
+        let labels: Vec<_> = elsewhere.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, ["/", "srv"]);
+        assert!(ancestor_crumbs(Path::new("/"), None, "Home").is_empty());
     }
 }
