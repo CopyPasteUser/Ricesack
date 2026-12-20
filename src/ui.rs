@@ -1015,7 +1015,7 @@ impl RicesackApp {
                             for (i, (label, seg)) in segments.iter().enumerate() {
                                 if i >= 1 && i < tail {
                                     if i == 1 {
-                                        ui.label(RichText::new("›").color(p.subtle));
+                                        ui.label(RichText::new(" › ").color(p.subtle));
                                         let r = ui.add(
                                             egui::Button::new(RichText::new("…").color(p.accent))
                                                 .frame(false),
@@ -1034,7 +1034,7 @@ impl RicesackApp {
                                     continue;
                                 }
                                 if i > 0 {
-                                    ui.label(RichText::new("›").color(p.subtle));
+                                    ui.label(RichText::new(" › ").color(p.subtle));
                                 }
                                 match seg {
                                     Seg::Rescan(_) => {
