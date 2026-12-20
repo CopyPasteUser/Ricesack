@@ -50,6 +50,10 @@ pub fn shortcut_label(shortcut: &str, german: bool) -> String {
         .replace("Ctrl", "Strg")
         .replace("Shift", "Umschalt")
         .replace("Del", "Entf")
+        .replace("Enter", "Eingabe")
+        .replace("Backspace", "Rücktaste")
+        .replace("Down", "Pfeil runter")
+        .replace("Up", "Pfeil hoch")
 }
 
 pub fn has_german(key: &str) -> bool {
@@ -61,8 +65,6 @@ static German: &[(&str, &str)] = &[
     ("File", "Datei"),
     ("View", "Ansicht"),
     ("Help", "Hilfe"),
-    ("Open folder", "Ordner öffnen"),
-    ("Open...", "Öffnen..."),
     ("Folder", "Ordner"),
     ("Rescan", "Neu scannen"),
     ("Up", "Nach oben"),
@@ -74,6 +76,63 @@ static German: &[(&str, &str)] = &[
     ("Scanning...", "Wird gescannt..."),
     ("Total size", "Gesamtgröße"),
     ("Files", "Dateien"),
+    ("Scan Folder", "Ordner scannen"),
+    ("Scan Folder…", "Ordner scannen…"),
+    ("Scan", "Scannen"),
+    ("Scan Home", "Home-Ordner scannen"),
+    ("Home", "Home-Ordner"),
+    ("Open in file manager", "In Dateimanager öffnen"),
+    (
+        "Could not open the file manager",
+        "Der Dateimanager konnte nicht geöffnet werden",
+    ),
+    ("Cancel scan", "Scan abbrechen"),
+    ("Cancelling…", "Wird abgebrochen…"),
+    ("Select entry", "Eintrag auswählen"),
+    ("Open selected folder", "Ausgewählten Ordner öffnen"),
+    ("List", "Liste"),
+    ("Chart", "Diagramm"),
+    ("Folders", "Ordner"),
+    ("Elapsed", "Verstrichene Zeit"),
+    ("items not readable", "Elemente nicht lesbar"),
+    ("permission denied", "Zugriff verweigert"),
+    (
+        "Other filesystems skipped",
+        "Andere Dateisysteme übersprungen",
+    ),
+    ("other files", "weitere Dateien"),
+    ("Nothing scanned yet", "Noch nichts gescannt"),
+    (
+        "Choose a folder to see what uses your disk space.",
+        "Wählen Sie einen Ordner, um zu sehen, was Speicherplatz belegt.",
+    ),
+    (
+        "The total is unknown until the scan finishes.",
+        "Die Gesamtgröße ist erst nach Abschluss des Scans bekannt.",
+    ),
+    (
+        "Scan cancelled. Results are partial: sizes are incomplete.",
+        "Scan abgebrochen. Die Ergebnisse sind unvollständig: Die Größen sind nicht vollständig.",
+    ),
+    (
+        "Could not scan this folder",
+        "Dieser Ordner konnte nicht gescannt werden",
+    ),
+    ("This path is not a folder.", "Dieser Pfad ist kein Ordner."),
+    (
+        "This folder cannot be read.",
+        "Dieser Ordner kann nicht gelesen werden.",
+    ),
+    ("Show hidden folders", "Versteckte Ordner anzeigen"),
+    ("Share of parent folder", "Anteil am übergeordneten Ordner"),
+    (
+        "Click to open this folder.",
+        "Klicken Sie, um diesen Ordner zu öffnen.",
+    ),
+    (
+        "Smaller files are grouped to save memory. Their count and total size are exact.",
+        "Kleinere Dateien sind zusammengefasst, um Speicher zu sparen. Anzahl und Gesamtgröße sind exakt.",
+    ),
     ("Name", "Name"),
     ("Size", "Größe"),
     ("Share", "Anteil"),
@@ -121,9 +180,26 @@ mod tests {
         assert_eq!(tr(Lang::De, "Rescan"), "Neu scannen");
         assert_eq!(tr(Lang::En, "Rescan"), "Rescan");
         let mut keys: Vec<_> = German.iter().map(|(k, _)| *k).collect();
+        assert!(German.iter().all(|(k, v)| !k.is_empty() && !v.is_empty()));
         keys.sort_unstable();
         let n = keys.len();
         keys.dedup();
         assert_eq!(n, keys.len());
+    }
+
+    #[test]
+    fn german_uses_formal_address_and_key_names() {
+        for (_, de) in German {
+            for informal in [" du ", " dein", " dir ", "Du ", "Dein"] {
+                assert!(!de.contains(informal), "informal German: {de}");
+            }
+        }
+        assert_eq!(shortcut_label("Ctrl+Shift+Del", true), "Strg+Umschalt+Entf");
+        assert_eq!(shortcut_label("Enter", true), "Eingabe");
+        assert_eq!(
+            shortcut_label("Backspace / Alt+Up", true),
+            "Rücktaste / Alt+Pfeil hoch"
+        );
+        assert_eq!(shortcut_label("Ctrl+O", false), "Ctrl+O");
     }
 }

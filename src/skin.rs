@@ -276,6 +276,7 @@ pub fn apply_visuals(ctx: &egui::Context, skin: Theme, dark: bool) {
         style.spacing.item_spacing = egui::vec2(6.0, 4.0);
         style.spacing.button_padding = egui::vec2(8.0, 3.0);
         style.interaction.selectable_labels = false;
+        style.interaction.tooltip_delay = 0.1;
         for (text_style, font) in style.text_styles.iter_mut() {
             match text_style {
                 TextStyle::Body | TextStyle::Button => font.size = size,

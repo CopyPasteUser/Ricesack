@@ -29,24 +29,32 @@ Every picture is an unedited capture of the running app.
 
 ## Features
 
-- **Treemap & Sunburst views:** switch live between a proportional squarified Treemap and a
-  seamless multi-ring Sunburst chart (`Ctrl+T` or toolbar toggle).
-- **Interactive drill-down:** hover any tile or arc for name, exact size and percentage share;
-  click any folder tile, arc or sidebar entry to drill in; press `Backspace` or `Up` to go back.
-- **Safe background scanner:** recursively measures folder sizes without following symlinks on
-  a cancellable background thread (`Arc<AtomicBool>` stopped on drop; event-driven repaint via
-  `mpsc`, zero polling).
+- **Baobab/DaisyDisk style split view:** left a sortable list (name, share bar, exact size, file
+  count; click a header to sort), right an interactive Treemap or Sunburst (`Ctrl+T`) with a hover
+  tooltip (name, exact size, share of the parent folder, file count). Hovering a row highlights
+  the matching tile and vice versa.
+- **Navigation:** clickable breadcrumb, `Scan Folder...`, `Home`, `Rescan`, `Cancel` (only while
+  scanning), `Up`. Click a folder in the list or the chart to drill down. `Open in file manager`
+  (German: `In Dateimanager öffnen`) (button, context menu, `Ctrl+E`, double-click on a file) runs
+  `xdg-open` detached and reports a failure honestly.
+- **Honest states:** empty state with `Scan Home`, live counters while scanning (folders, files,
+  bytes, unreadable items; no fake percentage because the total is unknown), a banner when a scan
+  was cancelled (sizes are then partial), a real unreadable-items / permission-denied counter,
+  and an error page when the root cannot be read.
+- **Lean scanner:** one file system only (other mounts and `/proc`, `/sys`, `/dev`, `/run` are not
+  entered), symlinks are never followed, hard links are counted once. Per folder all sub-folders
+  and the 25 largest files are kept; the rest are folded into one `<N other files>` entry whose
+  count and total size are exact, so totals never change. The tree is a compact arena (16 bytes
+  per entry, one shared name pool, no per-node path); paths are rebuilt on demand.
+- **Responsive:** below 700 px the list and the chart become a `List` / `Chart` toggle.
 - **Live dark mode:** follows the desktop's XDG Portal `org.freedesktop.appearance color-scheme`
   via `gdbus monitor` (`PR_SET_PDEATHSIG` + killed on drop), with `gsettings` and `GTK_THEME`
   fallbacks; explicit Light/Dark wins. Luna stays light, like Windows XP.
 - **English & German UI:** follows `LC_ALL` / `LC_MESSAGES` / `LANG` or manual choice; German uses
   formal "Sie", decimal comma `,` and `Strg` / `Umschalt` / `Entf` shortcut labels. A unit test
   enforces that every UI string has a German translation.
-- **Accessibility & Identity:** AccessKit names on all buttons; original blue Riceware sack icon
-  (`assets/icons/`, SVG + small SVG + 16–256 px PNGs); Wayland app id `ricesack` matching
-  `ricesack.desktop`.
-- **Fast startup:** fonts and the initial portal check run off the first frame (~72 ms median on
-  live Wayland in release mode).
+- **Accessibility & Identity:** AccessKit names on all buttons, list rows and sort headers;
+  original blue Riceware sack icon (`assets/icons/`); Wayland app id `ricesack`.
 
 ## Shortcuts
 
@@ -54,11 +62,15 @@ Labels show `Ctrl` (German UI shows `Strg` / `Umschalt` / `Entf`).
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Ctrl+O` | Open folder |
-| `F5` | Rescan current folder |
+| `Ctrl+O` | Scan Folder... |
+| `F5` | Rescan |
+| `Esc` | Cancel the running scan |
 | `Ctrl+T` | Switch between Treemap and Sunburst |
-| `Ctrl+C` | Copy active folder path |
-| `Backspace` | Go up one level |
+| `Up` / `Down` | Select the previous / next entry |
+| `Enter` | Open the selected folder |
+| `Ctrl+E` | Open the selected entry (or the current folder) in the file manager |
+| `Backspace` / `Alt+Up` | Go up one level |
+| `Ctrl+C` | Copy the path of the selected entry (or the current folder) |
 | `F1` | Keyboard shortcuts |
 | `Ctrl+Q` | Quit |
 
@@ -81,7 +93,27 @@ use any Microsoft or Apple assets, fonts or logos, and they are not pixel-exact 
 Window title bars and window buttons come from the compositor (the rice), not from RiceSack.
 Apparent file sizes (`stat::len`) are reported rather than filesystem block allocations, and
 symbolic links are intentionally skipped to avoid double-counting or loops. Read-only analyzer
-in v1 (no built-in file deletion).
+(no built-in file deletion). Folders that cannot be read are counted, not hidden.
+
+## Measured memory and startup
+
+Measured with `ricesack --scan-bench ~` (release build, one run of a headless scan, peak RSS
+`VmHWM` read from `/proc/self/status`) on the development machine:
+
+| Scan target | Folders | Files | Data | Peak RSS | Time |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `~` (home folder) | 186,883 | 1,956,996 | 714 GiB | 43.9 MB | 6.0 s |
+
+The old scanner kept one `PathBuf` and `String` per file and used about 2 GB on the same kind of
+tree. The process baseline (binary and libraries) is about 3.7 MB of that. Time to the first
+frame (`RICESACK_TRACE_STARTUP=1`, release): about 60 ms on a live Wayland session, 276 ms under
+the software-rendered headless compositor used for the screenshots. These numbers are
+measurements of one machine, not guarantees; folders with very many long file names need more.
+
+```bash
+ricesack --scan-bench ~       # scan without a window, print counters, time and peak RSS
+RICESACK_TRACE_STARTUP=1 ricesack
+```
 
 ## Install
 

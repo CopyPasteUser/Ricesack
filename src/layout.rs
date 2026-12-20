@@ -1,5 +1,5 @@
 //! Squarified treemap and multi-ring sunburst layout math (pure functions).
-use crate::scan::DiskNode;
+use crate::scan::Tree;
 use std::f32::consts::TAU;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,76 +68,91 @@ fn squarify_rec(items: &[(usize, f64)], bounds: [f32; 4], out: &mut Vec<TreemapT
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SunburstArc {
-    pub path_indices: Vec<usize>,
+    /// Arena index of the node this arc represents.
+    pub node: u32,
+    /// Index of the parent arc in the same list (`u32::MAX` for the first ring).
+    pub parent_arc: u32,
     pub depth: usize,
     pub start_angle: f32,
     pub end_angle: f32,
     pub color_idx: usize,
 }
 
-pub fn build_sunburst(root: &DiskNode, max_depth: usize) -> Vec<SunburstArc> {
-    if root.size == 0 || max_depth == 0 {
+pub const NO_PARENT: u32 = u32::MAX;
+
+/// Arena indices from the folder the sunburst was built for (excluded) down to arc `at`.
+pub fn arc_chain(arcs: &[SunburstArc], at: usize) -> Vec<u32> {
+    let mut chain = Vec::new();
+    let mut cur = at as u32;
+    while cur != NO_PARENT {
+        let a = &arcs[cur as usize];
+        chain.push(a.node);
+        cur = a.parent_arc;
+    }
+    chain.reverse();
+    chain
+}
+
+pub fn build_sunburst(tree: &Tree, root: u32, max_depth: usize) -> Vec<SunburstArc> {
+    if tree.node(root).size == 0 || max_depth == 0 {
         return Vec::new();
     }
     let mut arcs = Vec::new();
     sunburst_rec(
-        root,
-        0.0,
-        TAU,
-        1,
-        max_depth,
-        &mut Vec::new(),
-        None,
-        &mut arcs,
+        tree, root, 0.0, TAU, 1, max_depth, NO_PARENT, None, &mut arcs,
     );
     arcs
 }
 
 #[allow(clippy::too_many_arguments)]
 fn sunburst_rec(
-    node: &DiskNode,
+    tree: &Tree,
+    id: u32,
     start: f32,
     end: f32,
     depth: usize,
     max_depth: usize,
-    prefix: &mut Vec<usize>,
+    parent_arc: u32,
     inherited_color: Option<usize>,
     out: &mut Vec<SunburstArc>,
 ) {
+    let node = tree.node(id);
     let span = end - start;
     if node.size == 0 || span < 0.015 || depth > max_depth {
         return;
     }
     let mut cursor = start;
-    for (idx, child) in node.children.iter().enumerate() {
+    for (pos, child_id) in tree.children(id).enumerate() {
+        let child = tree.node(child_id);
         if child.size == 0 {
             continue;
         }
         let child_span = span * (child.size as f32 / node.size as f32);
         let child_end = cursor + child_span;
         if child_span >= 0.015 {
-            let color_idx = inherited_color.unwrap_or(idx);
-            prefix.push(idx);
+            let color_idx = inherited_color.unwrap_or(pos);
+            let me = out.len() as u32;
             out.push(SunburstArc {
-                path_indices: prefix.clone(),
+                node: child_id,
+                parent_arc,
                 depth,
                 start_angle: cursor,
                 end_angle: child_end,
                 color_idx,
             });
-            if child.is_dir && depth < max_depth {
+            if child.is_dir() && depth < max_depth {
                 sunburst_rec(
-                    child,
+                    tree,
+                    child_id,
                     cursor,
                     child_end,
                     depth + 1,
                     max_depth,
-                    prefix,
+                    me,
                     Some(color_idx),
                     out,
                 );
             }
-            prefix.pop();
         }
         cursor = child_end;
     }
@@ -146,7 +161,8 @@ fn sunburst_rec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::scan::testing::{TempDir, scan};
+    use std::fs;
 
     #[test]
     fn treemap_tiles_stay_in_bounds_and_preserve_ratios() {
@@ -161,29 +177,24 @@ mod tests {
     }
 
     #[test]
-    fn sunburst_depth_one_sums_to_tau() {
-        let node = |name: &str, size: u64| DiskNode {
-            name: name.into(),
-            path: PathBuf::from(name),
-            size,
-            is_dir: false,
-            file_count: 1,
-            children: Vec::new(),
-        };
-        let root = DiskNode {
-            name: "root".into(),
-            path: PathBuf::from("/"),
-            size: 100,
-            is_dir: true,
-            file_count: 3,
-            children: vec![node("a", 50), node("b", 30), node("c", 20)],
-        };
-        let arcs = build_sunburst(&root, 2);
+    fn sunburst_depth_one_sums_to_tau_and_chains_resolve() {
+        let d = TempDir::new("sun");
+        fs::write(d.0.join("a"), vec![0u8; 50]).unwrap();
+        fs::write(d.0.join("b"), vec![0u8; 30]).unwrap();
+        fs::create_dir(d.0.join("c")).unwrap();
+        fs::write(d.0.join("c/x"), vec![0u8; 20]).unwrap();
+        let r = scan(&d.0);
+        let arcs = build_sunburst(&r.tree, 0, 2);
         let sum: f32 = arcs
             .iter()
             .filter(|a| a.depth == 1)
             .map(|a| a.end_angle - a.start_angle)
             .sum();
         assert!((sum - TAU).abs() < 1e-3);
+        let deep = arcs.iter().position(|a| a.depth == 2).unwrap();
+        let chain = arc_chain(&arcs, deep);
+        assert_eq!(chain.len(), 2);
+        assert_eq!(r.tree.name(chain[0]), "c");
+        assert_eq!(r.tree.name(chain[1]), "x");
     }
 }
