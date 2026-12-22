@@ -259,6 +259,9 @@ pub fn load_fonts(ctx: &egui::Context, skin: Theme) {
             family.insert(0, "skin-ui".into());
         }
     }
+    if skin == Theme::Phantom {
+        crate::phantom::add_font(&mut fonts);
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -336,7 +339,12 @@ fn phantom_visuals(visuals: &mut egui::Visuals, p: &Palette) {
     let hard = Stroke::new(1.0_f32, p.border);
     visuals.window_corner_radius = CornerRadius::ZERO;
     visuals.menu_corner_radius = CornerRadius::ZERO;
-    visuals.window_shadow = Shadow::NONE;
+    visuals.window_shadow = Shadow {
+        offset: [6, 6],
+        blur: 0,
+        spread: 0,
+        color: p.sel_bg,
+    };
     visuals.popup_shadow = Shadow::NONE;
     visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
     visuals.widgets.noninteractive.bg_stroke = hard;

@@ -3,14 +3,18 @@
 //! * Top: toolbar (Scan Folder…, Home, Rescan, Cancel), clickable breadcrumb, status bar.
 //! * Left: sortable list (name, share bar, exact size, file count). Right: Treemap or Sunburst.
 //! * Windows narrower than [`NARROW`] show either the list or the chart (toggle).
-//! * Skins: Windows 10 (Cobalt), Luna (menu bar, always light) and Meridian (Mac).
+//! * Skins: Windows 10 (Cobalt), Luna (menu bar, always light), Meridian (Mac) and Phantom
+//!   (own window frame and surface, see `surface`).
 //!
 //! The chart is a pointer visual; every action it offers is also reachable from the list and
 //! the keyboard, so the list rows carry the AccessKit names.
+mod surface;
+
 use crate::{
     config::{self, Appearance, ChartMode, Language, Settings, Theme},
     i18n::{Lang, shortcut_label, tr},
     layout::{self, SunburstArc, TreemapTile},
+    phantom,
     scan::{
         Kind, Progress, RootError, ScanEvent, ScanHandle, ScanResult, ScanStats, Tree,
         format_count, format_exact, format_percent, format_size,
@@ -179,6 +183,16 @@ impl View {
     fn can_drill(&self) -> bool {
         self.last_nav.elapsed() >= NAV_DEBOUNCE
     }
+
+    /// Sort by `key`; the active column flips its direction.
+    fn sort_by(&mut self, key: SortKey) {
+        if self.key == key {
+            self.asc = !self.asc;
+        } else {
+            self.key = key;
+            self.asc = key == SortKey::Name;
+        }
+    }
 }
 
 /// Everything the drawing code needs besides the data: language and skin colors.
@@ -195,9 +209,13 @@ impl Env {
         tr(self.lang, key)
     }
 
-    /// Section titles are shouted in the Phantom skin; user data never is.
+    fn phantom(&self) -> bool {
+        self.skin == Theme::Phantom
+    }
+
+    /// Poster UPPERCASE for headings in the Phantom skin; user data never is.
     fn heading(&self, text: &str) -> String {
-        if self.skin == Theme::Phantom {
+        if self.phantom() {
             text.to_uppercase()
         } else {
             text.to_owned()
@@ -211,7 +229,6 @@ impl Env {
     fn rounding(&self) -> u8 {
         match self.skin {
             Theme::Macos => 5,
-            Theme::Phantom => 0,
             _ => 2,
         }
     }
@@ -521,7 +538,8 @@ impl RicesackApp {
                 };
                 let _ = self.settings.save();
             }
-            if i.consume_key(Modifiers::CTRL, Key::C) {
+            // egui reports Ctrl+C as a copy event, not as a key press.
+            if i.events.iter().any(|e| matches!(e, egui::Event::Copy)) {
                 act.copy = Some(self.view.selected);
             }
             if i.consume_key(Modifiers::CTRL, Key::E) {
@@ -639,6 +657,20 @@ impl RicesackApp {
             ctx.copy_text(path.display().to_string());
             self.show_toast("Path copied.");
         }
+    }
+
+    /// Name of the folder being shown, for the Phantom title plate.
+    fn folder_name(&self) -> String {
+        let path = match &self.phase {
+            Phase::Ready(_) => Some(&self.view.cur_path),
+            _ => self.root_path.as_ref(),
+        };
+        path.map_or_else(String::new, |p| {
+            p.file_name().map_or_else(
+                || p.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            )
+        })
     }
 
     /// Path of the current folder, or of a child of it. With `folder_only`, a file (or an
@@ -884,6 +916,10 @@ impl RicesackApp {
 
     fn show_toolbar(&mut self, ctx: &egui::Context, env: Env, act: &mut Actions) {
         let p = env.p;
+        if env.phantom() {
+            self.phantom_toolbar(ctx, act);
+            return;
+        }
         let is_luna = self.skin == Theme::Luna;
         if is_luna {
             self.luna_menu(ctx, env, act);
@@ -1009,14 +1045,18 @@ impl RicesackApp {
         }
         let navigable = matches!(&self.phase, Phase::Ready(r) if r.root_error.is_none());
         let budget = ctx.content_rect().width() - 24.0;
+        let phantom_skin = env.phantom();
+        let frame = egui::Frame::NONE.fill(p.panel_bg);
         egui::TopBottomPanel::top("rs-crumbs")
-            .exact_height(28.0)
-            .frame(
-                egui::Frame::NONE
-                    .fill(p.panel_bg)
+            .exact_height(if phantom_skin { 36.0 } else { 28.0 })
+            .show_separator_line(!phantom_skin)
+            .frame(if phantom_skin {
+                frame.inner_margin(Margin::symmetric(14, 4))
+            } else {
+                frame
                     .inner_margin(Margin::symmetric(8, 2))
-                    .stroke(Stroke::new(1.0_f32, p.border)),
-            )
+                    .stroke(Stroke::new(1.0_f32, p.border))
+            })
             .show(ctx, |ui| {
                 egui::ScrollArea::horizontal()
                     .auto_shrink([false, true])
@@ -1024,11 +1064,24 @@ impl RicesackApp {
                     .stick_to_right(true)
                     .show(ui, |ui| {
                         ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
+                            ui.spacing_mut().item_spacing.x = if phantom_skin { 6.0 } else { 2.0 };
+                            let separator = |ui: &mut Ui| {
+                                if phantom_skin {
+                                    surface::crumb_separator(ui);
+                                } else {
+                                    ui.label(RichText::new(" › ").color(p.subtle));
+                                }
+                            };
                             let last = segments.len() - 1;
                             let widths: Vec<f32> = segments
                                 .iter()
-                                .map(|(s, _)| s.chars().count() as f32 * 7.5 + 26.0)
+                                .map(|(s, _)| {
+                                    if phantom_skin {
+                                        surface::crumb_width(ui.ctx(), s) + 26.0
+                                    } else {
+                                        s.chars().count() as f32 * 7.5 + 26.0
+                                    }
+                                })
                                 .collect();
                             let mut tail = 1usize;
                             if widths.iter().sum::<f32>() > budget && last >= 2 {
@@ -1047,11 +1100,17 @@ impl RicesackApp {
                             for (i, (label, seg)) in segments.iter().enumerate() {
                                 if i >= 1 && i < tail {
                                     if i == 1 {
-                                        ui.label(RichText::new(" › ").color(p.subtle));
-                                        let r = ui.add(
-                                            egui::Button::new(RichText::new("…").color(p.accent))
+                                        separator(ui);
+                                        let r = if phantom_skin {
+                                            surface::crumb(ui, p, "…", false, false)
+                                        } else {
+                                            ui.add(
+                                                egui::Button::new(
+                                                    RichText::new("…").color(p.accent),
+                                                )
                                                 .frame(false),
-                                        );
+                                            )
+                                        };
                                         r.widget_info(|| {
                                             WidgetInfo::labeled(
                                                 WidgetType::Button,
@@ -1066,7 +1125,20 @@ impl RicesackApp {
                                     continue;
                                 }
                                 if i > 0 {
-                                    ui.label(RichText::new(" › ").color(p.subtle));
+                                    separator(ui);
+                                }
+                                if phantom_skin {
+                                    let current =
+                                        matches!(seg, Seg::Tree(_)) && (i == last || !navigable);
+                                    let outside = matches!(seg, Seg::Rescan(_));
+                                    let mut r = surface::crumb(ui, p, label, current, outside);
+                                    if outside {
+                                        r = r.on_hover_text(env.t("Rescan from here"));
+                                    }
+                                    if r.clicked() {
+                                        activate(seg, act);
+                                    }
+                                    continue;
                                 }
                                 match seg {
                                     Seg::Rescan(_) => {
@@ -1111,86 +1183,121 @@ impl RicesackApp {
             return;
         }
         let p = env.p;
+        let phantom_skin = env.phantom();
         egui::TopBottomPanel::top("rs-banner")
-            .exact_height(30.0)
-            .frame(
+            .exact_height(if phantom_skin { 38.0 } else { 30.0 })
+            .show_separator_line(!phantom_skin)
+            .frame(if phantom_skin {
+                egui::Frame::NONE
+                    .fill(phantom::RED)
+                    .inner_margin(Margin::symmetric(14, 4))
+            } else {
                 egui::Frame::NONE
                     .fill(p.canvas_bg.lerp_to_gamma(p.error, 0.16))
                     .inner_margin(Margin::symmetric(10, 3))
-                    .stroke(Stroke::new(1.0_f32, p.border)),
-            )
+                    .stroke(Stroke::new(1.0_f32, p.border))
+            })
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         RichText::new(
                             env.t("Scan cancelled. Results are partial: sizes are incomplete."),
                         )
-                        .color(p.text),
+                        .color(if phantom_skin {
+                            phantom::PAPER
+                        } else {
+                            p.text
+                        }),
                     );
-                    if named_button(ui, true, env.t("Rescan")).clicked() {
+                    if state_button(ui, env, true, env.t("Rescan"), false).clicked() {
                         act.rescan = true;
                     }
                 });
             });
     }
 
+    /// Status segments: the current folder's facts, and the scan's warnings
+    /// (`true` marks an error).
+    fn status_parts(&self, env: Env) -> (Vec<String>, Vec<(String, bool)>) {
+        let german = env.german();
+        let stats: Option<&ScanStats> = match &self.phase {
+            Phase::Ready(r) => Some(&r.stats),
+            Phase::Scanning { progress, .. } => Some(&progress.stats),
+            Phase::Empty => None,
+        };
+        let mut warnings = Vec::new();
+        if let Some(s) = stats {
+            if s.errors > 0 {
+                let text = format!(
+                    "{} {} ({} {})",
+                    format_count(s.errors, german),
+                    env.t("items not readable"),
+                    format_count(s.denied, german),
+                    env.t("permission denied")
+                );
+                warnings.push((text, true));
+            }
+            if s.other_fs > 0 {
+                let text = format!(
+                    "{}: {}",
+                    env.t("Other filesystems skipped"),
+                    format_count(s.other_fs, german)
+                );
+                warnings.push((text, false));
+            }
+        }
+        let facts = match &self.phase {
+            Phase::Ready(res) if res.root_error.is_none() => {
+                let n = res.tree.node(self.view.cur());
+                vec![
+                    self.view.cur_path.display().to_string(),
+                    format!("{}: {}", env.t("Total size"), format_size(n.size, german)),
+                    format!(
+                        "{}: {}",
+                        env.t("Files"),
+                        format_count(res.tree.files(self.view.cur()), german)
+                    ),
+                ]
+            }
+            Phase::Scanning { .. } => vec![env.t("Scanning...").to_owned()],
+            _ => Vec::new(),
+        };
+        (facts, warnings)
+    }
+
     fn show_status(&self, ctx: &egui::Context, env: Env) {
         let p = env.p;
-        let german = env.german();
+        let (facts, warnings) = self.status_parts(env);
+        let phantom_skin = env.phantom();
         egui::TopBottomPanel::bottom("rs-status")
-            .exact_height(24.0)
-            .frame(
+            .exact_height(if phantom_skin { 30.0 } else { 24.0 })
+            .show_separator_line(!phantom_skin)
+            .frame(if phantom_skin {
+                // Room below the text for the window frame.
+                egui::Frame::NONE.fill(phantom::INK).inner_margin(Margin {
+                    left: 14,
+                    right: 14,
+                    top: 2,
+                    bottom: 5,
+                })
+            } else {
                 egui::Frame::NONE
                     .fill(p.status_bg)
                     .inner_margin(Margin::symmetric(10, 2))
-                    .stroke(Stroke::new(1.0_f32, p.border)),
-            )
+                    .stroke(Stroke::new(1.0_f32, p.border))
+            })
             .show(ctx, |ui| {
+                if phantom_skin {
+                    surface::status(ui, &facts, &warnings);
+                    return;
+                }
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let stats: Option<&ScanStats> = match &self.phase {
-                        Phase::Ready(r) => Some(&r.stats),
-                        Phase::Scanning { progress, .. } => Some(&progress.stats),
-                        Phase::Empty => None,
-                    };
-                    if let Some(s) = stats {
-                        if s.errors > 0 {
-                            let text = format!(
-                                "{} {} ({} {})",
-                                format_count(s.errors, german),
-                                env.t("items not readable"),
-                                format_count(s.denied, german),
-                                env.t("permission denied")
-                            );
-                            ui.label(RichText::new(text).color(p.error).small());
-                        }
-                        if s.other_fs > 0 {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}: {}",
-                                    env.t("Other filesystems skipped"),
-                                    format_count(s.other_fs, german)
-                                ))
-                                .color(p.subtle)
-                                .small(),
-                            );
-                        }
+                    for (text, error) in &warnings {
+                        let color = if *error { p.error } else { p.subtle };
+                        ui.label(RichText::new(text).color(color).small());
                     }
                     ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
-                        let text = match &self.phase {
-                            Phase::Ready(res) if res.root_error.is_none() => {
-                                let n = res.tree.node(self.view.cur());
-                                format!(
-                                    "{}  •  {}: {}  •  {}: {}",
-                                    self.view.cur_path.display(),
-                                    env.t("Total size"),
-                                    format_size(n.size, german),
-                                    env.t("Files"),
-                                    format_count(res.tree.files(self.view.cur()), german)
-                                )
-                            }
-                            Phase::Scanning { .. } => env.t("Scanning...").to_owned(),
-                            _ => String::new(),
-                        };
+                        let text = facts.join("  •  ");
                         ui.add(
                             egui::Label::new(RichText::new(text).color(p.subtle).small())
                                 .truncate(),
@@ -1205,25 +1312,31 @@ impl RicesackApp {
         let narrow = ctx.content_rect().width() < NARROW;
         let mode = self.settings.view;
         let ready = matches!(&self.phase, Phase::Ready(r) if r.root_error.is_none());
+        let phantom_skin = env.phantom();
         if !ready {
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::NONE
                         .fill(p.canvas_bg)
-                        .inner_margin(Margin::same(12)),
+                        .inner_margin(Margin::same(if phantom_skin { 14 } else { 12 })),
                 )
-                .show(ctx, |ui| match &self.phase {
-                    Phase::Empty => empty_view(ui, env, act),
-                    Phase::Scanning {
-                        progress,
-                        started,
-                        cancelling,
-                        ..
-                    } => {
-                        scanning_view(ui, env, progress, *started, *cancelling, act);
-                        ctx.request_repaint_after(Duration::from_millis(250));
+                .show(ctx, |ui| {
+                    if phantom_skin {
+                        surface::page(ui, p);
                     }
-                    Phase::Ready(res) => error_view(ui, env, res, act),
+                    match &self.phase {
+                        Phase::Empty => empty_view(ui, env, act),
+                        Phase::Scanning {
+                            progress,
+                            started,
+                            cancelling,
+                            ..
+                        } => {
+                            scanning_view(ui, env, progress, *started, *cancelling, act);
+                            ctx.request_repaint_after(Duration::from_millis(250));
+                        }
+                        Phase::Ready(res) => error_view(ui, env, res, act),
+                    }
                 });
             return;
         }
@@ -1234,39 +1347,76 @@ impl RicesackApp {
         let cur = view.cur();
         ensure_order(view, &res.tree, cur);
         view.hover_next = None;
-        let list_frame = egui::Frame::NONE
-            .fill(p.panel_bg)
-            .inner_margin(Margin::symmetric(8, 8))
-            .stroke(Stroke::new(1.0_f32, p.border));
+        // Phantom: star page behind both halves, the list on a paper card.
+        let list_frame = if phantom_skin {
+            egui::Frame::NONE
+        } else {
+            egui::Frame::NONE
+                .fill(p.panel_bg)
+                .inner_margin(Margin::symmetric(8, 8))
+                .stroke(Stroke::new(1.0_f32, p.border))
+        };
         let chart_frame = egui::Frame::NONE
             .fill(p.canvas_bg)
-            .inner_margin(Margin::same(10));
+            .inner_margin(Margin::same(if phantom_skin { 14 } else { 10 }));
+        let list_panel = |ui: &mut Ui, view: &mut View, act: &mut Actions| {
+            if !phantom_skin {
+                list_ui(ui, env, res, view, act);
+                return;
+            }
+            let area = ui.max_rect();
+            phantom::backdrop(ui.painter(), area, p.dark);
+            let card = Rect::from_min_max(
+                area.min + Vec2::new(14.0, 12.0),
+                area.max - Vec2::new(10.0, 14.0),
+            );
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
+            surface::card_frame(p)
+                .inner_margin(Margin::same(10))
+                .show(&mut child, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    surface::list(ui, env, res, view, act);
+                });
+        };
+        let chart_panel = |ui: &mut Ui, view: &mut View, act: &mut Actions| {
+            if phantom_skin {
+                surface::page(ui, p);
+            }
+            chart_ui(ui, env, res, view, mode, act);
+        };
         if narrow {
             if view.chart_on_narrow {
                 egui::CentralPanel::default()
                     .frame(chart_frame)
-                    .show(ctx, |ui| chart_ui(ui, env, res, view, mode, act));
+                    .show(ctx, |ui| chart_panel(ui, view, act));
             } else {
                 egui::CentralPanel::default()
                     .frame(list_frame)
-                    .show(ctx, |ui| list_ui(ui, env, res, view, act));
+                    .show(ctx, |ui| list_panel(ui, view, act));
             }
         } else {
             let w = ctx.content_rect().width();
             egui::SidePanel::left("rs-list")
                 .resizable(true)
+                .show_separator_line(!phantom_skin)
                 .default_width((w * 0.46).clamp(340.0, 640.0))
                 .width_range(300.0..=(w * 0.72))
                 .frame(list_frame)
-                .show(ctx, |ui| list_ui(ui, env, res, view, act));
+                .show(ctx, |ui| {
+                    if phantom_skin {
+                        ui.set_min_size(ui.available_size());
+                    }
+                    list_panel(ui, view, act)
+                });
             egui::CentralPanel::default()
                 .frame(chart_frame)
-                .show(ctx, |ui| chart_ui(ui, env, res, view, mode, act));
+                .show(ctx, |ui| chart_panel(ui, view, act));
         }
         view.hover = view.hover_next;
     }
 
-    fn show_dialogs(&mut self, ctx: &egui::Context, p: Palette) {
+    fn show_dialogs(&mut self, ctx: &egui::Context, env: Env) {
+        let p = env.p;
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
@@ -1274,32 +1424,39 @@ impl RicesackApp {
         let mut start: Option<PathBuf> = None;
         match &mut dialog {
             Dialog::Open(b) => {
-                egui::Window::new(self.t("Scan Folder"))
+                egui::Window::new(env.heading(self.t("Scan Folder")))
                     .collapsible(false)
                     .default_size([480.0, 360.0])
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                    .frame(
-                        egui::Frame::window(&ctx.style())
-                            .fill(p.panel_bg)
-                            .stroke(Stroke::new(1.0_f32, p.border)),
-                    )
+                    .frame(dialog_frame(ctx, env))
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(self.t("Folder")).color(p.subtle));
                             let te = ui.add(
                                 egui::TextEdit::singleline(&mut b.dir_text)
                                     .hint_text(self.t("Folder"))
-                                    .desired_width(ui.available_width() - 130.0),
+                                    .desired_width(
+                                        ui.available_width()
+                                            - if env.phantom() {
+                                                surface::button_width(ctx, self.t("Up"))
+                                                    + surface::button_width(ctx, self.t("Home"))
+                                                    + 16.0
+                                            } else {
+                                                130.0
+                                            },
+                                    ),
                             );
                             if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                                 b.enter(PathBuf::from(b.dir_text.clone()));
                             }
-                            if named_button(ui, b.dir.parent().is_some(), self.t("Up")).clicked()
+                            if state_button(ui, env, b.dir.parent().is_some(), self.t("Up"), false)
+                                .clicked()
                                 && let Some(parent) = b.dir.parent()
                             {
                                 b.enter(parent.to_path_buf());
                             }
-                            if named_button(ui, home_dir().is_some(), self.t("Home")).clicked()
+                            if state_button(ui, env, home_dir().is_some(), self.t("Home"), false)
+                                .clicked()
                                 && let Some(home) = home_dir()
                             {
                                 b.enter(home);
@@ -1334,11 +1491,11 @@ impl RicesackApp {
                         }
                         ui.separator();
                         ui.horizontal(|ui| {
-                            if named_button(ui, !b.error, self.t("Scan")).clicked() {
+                            if state_button(ui, env, !b.error, self.t("Scan"), true).clicked() {
                                 start = Some(b.dir.clone());
                                 keep = false;
                             }
-                            if named_button(ui, true, self.t("Cancel")).clicked() {
+                            if state_button(ui, env, true, self.t("Cancel"), false).clicked() {
                                 keep = false;
                             }
                         });
@@ -1354,15 +1511,11 @@ impl RicesackApp {
                         ctx.load_texture("ricesack-icon", image, egui::TextureOptions::LINEAR)
                     });
                 }
-                egui::Window::new(self.t("About RiceSack"))
+                egui::Window::new(env.heading(self.t("About RiceSack")))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                    .frame(
-                        egui::Frame::window(&ctx.style())
-                            .fill(p.panel_bg)
-                            .stroke(Stroke::new(1.0_f32, p.border)),
-                    )
+                    .frame(dialog_frame(ctx, env))
                     .show(ctx, |ui| {
                         ui.vertical_centered(|ui| {
                             if let Some(tex) = &self.icon_tex {
@@ -1372,26 +1525,23 @@ impl RicesackApp {
                             ui.label(
                                 RichText::new(format!("RiceSack {}", env!("CARGO_PKG_VERSION")))
                                     .strong()
-                                    .size(16.0),
+                                    .size(16.0)
+                                    .color(p.text),
                             );
                             ui.label(self.t("A small riceable disk usage analyzer for RiceBowl."));
                             ui.add_space(10.0);
-                            if named_button(ui, true, self.t("OK")).clicked() {
+                            if state_button(ui, env, true, self.t("OK"), true).clicked() {
                                 keep = false;
                             }
                         });
                     });
             }
             Dialog::Shortcuts => {
-                egui::Window::new(self.t("Keyboard shortcuts"))
+                egui::Window::new(env.heading(self.t("Keyboard shortcuts")))
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-                    .frame(
-                        egui::Frame::window(&ctx.style())
-                            .fill(p.panel_bg)
-                            .stroke(Stroke::new(1.0_f32, p.border)),
-                    )
+                    .frame(dialog_frame(ctx, env))
                     .show(ctx, |ui| {
                         egui::Grid::new("rs-sc")
                             .num_columns(2)
@@ -1410,13 +1560,18 @@ impl RicesackApp {
                                     ("F1", "Keyboard shortcuts"),
                                     ("Ctrl+Q", "Quit"),
                                 ] {
-                                    ui.label(RichText::new(self.sc(k)).monospace().strong());
+                                    ui.label(
+                                        RichText::new(self.sc(k))
+                                            .monospace()
+                                            .strong()
+                                            .color(p.text),
+                                    );
                                     ui.label(self.t(desc));
                                     ui.end_row();
                                 }
                             });
                         ui.add_space(10.0);
-                        if named_button(ui, true, self.t("Close")).clicked() {
+                        if state_button(ui, env, true, self.t("Close"), false).clicked() {
                             keep = false;
                         }
                     });
@@ -1432,21 +1587,33 @@ impl RicesackApp {
 }
 
 impl eframe::App for RicesackApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        phantom::fix_input(ctx, raw);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        phantom::sync_frame(ctx, self.skin == Theme::Phantom);
         self.poll_async(ctx);
         let mut act = Actions::default();
         self.handle_keyboard(ctx, &mut act);
         let env = self.env();
+        if env.phantom() {
+            phantom::caption(ctx, "RiceSack", &self.folder_name(), env.german());
+        }
         self.show_toolbar(ctx, env, &mut act);
         self.show_crumbs(ctx, env, &mut act);
         self.show_banner(ctx, env, &mut act);
         self.show_status(ctx, env);
         self.show_body(ctx, env, &mut act);
         self.apply_actions(ctx, act);
-        self.show_dialogs(ctx, env.p);
+        self.show_dialogs(ctx, env);
 
         if let Some((msg, until)) = &self.toast {
-            if Instant::now() < *until {
+            if Instant::now() < *until && env.phantom() {
+                let id = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("rs-toast"));
+                surface::toast(&ctx.layer_painter(id), ctx.content_rect(), msg);
+                ctx.request_repaint_after(Duration::from_millis(500));
+            } else if Instant::now() < *until {
                 let sr = ctx.content_rect();
                 let pill = Rect::from_center_size(
                     Pos2::new(sr.center().x, sr.bottom() - 40.0),
@@ -1473,6 +1640,10 @@ impl eframe::App for RicesackApp {
             }
         }
 
+        if env.phantom() {
+            phantom::edges(ctx);
+        }
+
         if let Some(started) = self.bench_started.take() {
             eprintln!("first_frame_ms={}", started.elapsed().as_millis());
             if self.bench_close {
@@ -1482,39 +1653,95 @@ impl eframe::App for RicesackApp {
     }
 }
 
+fn dialog_frame(ctx: &egui::Context, env: Env) -> egui::Frame {
+    let frame = egui::Frame::window(&ctx.style())
+        .fill(env.p.panel_bg)
+        .stroke(Stroke::new(1.0_f32, env.p.border));
+    if env.phantom() {
+        frame.inner_margin(Margin::same(14))
+    } else {
+        frame
+    }
+}
+
 // ----- state views ---------------------------------------------------------------------
 
-fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+fn card(ui: &mut Ui, env: Env, add: impl FnOnce(&mut Ui)) {
     ui.with_layout(egui::Layout::top_down(Align::Center), |ui| {
-        ui.add_space((ui.available_height() * 0.26).max(8.0));
-        add(ui);
+        if !env.phantom() {
+            ui.add_space((ui.available_height() * 0.26).max(8.0));
+            add(ui);
+            return;
+        }
+        ui.add_space((ui.available_height() * 0.16).max(14.0));
+        let width = (ui.available_width() - 16.0).min(480.0);
+        let sheet = surface::card_frame(env.p)
+            .inner_margin(Margin::symmetric(18, 20))
+            .show(ui, |ui| {
+                ui.set_width(width - 36.0);
+                ui.vertical_centered(add);
+            });
+        let at = sheet.response.rect.right_top() + Vec2::new(-4.0, 2.0);
+        let line = Stroke::new(2.0_f32, phantom::INK);
+        phantom::star(ui.painter(), at, 17.0, phantom::PAPER, line);
+        phantom::star(ui.painter(), at, 9.0, phantom::RED, Stroke::NONE);
+    });
+}
+
+/// Heading of a state view; poster lettering in the Phantom skin.
+fn title(ui: &mut Ui, env: Env, text: &str, size: f32, color: Color32) {
+    let text = if env.phantom() {
+        RichText::new(env.heading(text)).font(phantom::font(ui.ctx(), size + 6.0))
+    } else {
+        RichText::new(text).size(size).strong()
+    };
+    ui.label(text.color(color));
+}
+
+/// Button of a state view or dialog; `main` marks the primary action of the Phantom skin.
+fn state_button(ui: &mut Ui, env: Env, enabled: bool, label: &str, main: bool) -> egui::Response {
+    if !env.phantom() {
+        return named_button(ui, enabled, label);
+    }
+    let tone = if main {
+        phantom::Tone::Main
+    } else {
+        phantom::Tone::Dark
+    };
+    surface::button(ui, label, tone, enabled)
+}
+
+/// The two ways to start over, centred.
+fn start_buttons(ui: &mut Ui, env: Env, act: &mut Actions) {
+    ui.horizontal(|ui| {
+        let w = ui.available_width();
+        let row = if env.phantom() {
+            surface::button_width(ui.ctx(), env.t("Scan Home"))
+                + surface::button_width(ui.ctx(), env.t("Scan Folder…"))
+                + ui.spacing().item_spacing.x
+        } else {
+            250.0
+        };
+        ui.add_space((w - row).max(0.0) / 2.0);
+        if state_button(ui, env, home_dir().is_some(), env.t("Scan Home"), false).clicked() {
+            act.scan_home = true;
+        }
+        if state_button(ui, env, true, env.t("Scan Folder…"), true).clicked() {
+            act.scan_dialog = true;
+        }
     });
 }
 
 fn empty_view(ui: &mut Ui, env: Env, act: &mut Actions) {
-    card(ui, |ui| {
-        ui.label(
-            RichText::new(env.heading(env.t("Nothing scanned yet")))
-                .size(20.0)
-                .strong()
-                .color(env.p.text),
-        );
+    card(ui, env, |ui| {
+        title(ui, env, env.t("Nothing scanned yet"), 20.0, env.p.text);
         ui.add_space(4.0);
         ui.label(
             RichText::new(env.t("Choose a folder to see what uses your disk space."))
                 .color(env.p.subtle),
         );
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            let w = ui.available_width();
-            ui.add_space((w - 250.0).max(0.0) / 2.0);
-            if named_button(ui, home_dir().is_some(), env.t("Scan Home")).clicked() {
-                act.scan_home = true;
-            }
-            if named_button(ui, true, env.t("Scan Folder…")).clicked() {
-                act.scan_dialog = true;
-            }
-        });
+        start_buttons(ui, env, act);
     });
 }
 
@@ -1528,20 +1755,18 @@ fn scanning_view(
 ) {
     let g = env.german();
     let s = &progress.stats;
-    card(ui, |ui| {
-        ui.add(egui::Spinner::new().size(30.0).color(env.p.accent));
-        ui.add_space(8.0);
-        let title = if cancelling {
+    card(ui, env, |ui| {
+        // The Phantom skin has no spinner: it would repaint without pause.
+        if !env.phantom() {
+            ui.add(egui::Spinner::new().size(30.0).color(env.p.accent));
+            ui.add_space(8.0);
+        }
+        let heading = if cancelling {
             env.t("Cancelling…")
         } else {
             env.t("Scanning...")
         };
-        ui.label(
-            RichText::new(env.heading(title))
-                .size(18.0)
-                .strong()
-                .color(env.p.text),
-        );
+        title(ui, env, heading, 18.0, env.p.text);
         ui.add_space(6.0);
         ui.label(
             RichText::new(format!(
@@ -1587,19 +1812,20 @@ fn scanning_view(
                 .small(),
         );
         ui.add_space(10.0);
-        if named_button(ui, !cancelling, env.t("Cancel")).clicked() {
+        if state_button(ui, env, !cancelling, env.t("Cancel"), true).clicked() {
             act.cancel = true;
         }
     });
 }
 
 fn error_view(ui: &mut Ui, env: Env, res: &ScanResult, act: &mut Actions) {
-    card(ui, |ui| {
-        ui.label(
-            RichText::new(env.heading(env.t("Could not scan this folder")))
-                .size(20.0)
-                .strong()
-                .color(env.p.error),
+    card(ui, env, |ui| {
+        title(
+            ui,
+            env,
+            env.t("Could not scan this folder"),
+            20.0,
+            env.p.error,
         );
         ui.add_space(4.0);
         ui.label(RichText::new(res.root.display().to_string()).color(env.p.text));
@@ -1610,16 +1836,7 @@ fn error_view(ui: &mut Ui, env: Env, res: &ScanResult, act: &mut Actions) {
         };
         ui.label(RichText::new(detail).color(env.p.subtle));
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            let w = ui.available_width();
-            ui.add_space((w - 250.0).max(0.0) / 2.0);
-            if named_button(ui, home_dir().is_some(), env.t("Scan Home")).clicked() {
-                act.scan_home = true;
-            }
-            if named_button(ui, true, env.t("Scan Folder…")).clicked() {
-                act.scan_dialog = true;
-            }
-        });
+        start_buttons(ui, env, act);
     });
 }
 
@@ -1751,24 +1968,14 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
     let tree = &res.tree;
     let cur = view.cur();
     let node = tree.node(cur);
-    let title = if view.stack.len() == 1 {
-        res.root.display().to_string()
-    } else {
-        tree.name(cur).into_owned()
-    };
+    let title = list_title(res, view);
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.add(egui::Label::new(RichText::new(title).color(p.text).strong()).truncate());
             ui.label(
-                RichText::new(format!(
-                    "{} ({})  •  {} {}",
-                    format_size(node.size, g),
-                    format_exact(node.size, g),
-                    format_count(tree.files(cur), g),
-                    env.t("Files")
-                ))
-                .color(p.subtle)
-                .small(),
+                RichText::new(list_summary(env, tree, cur))
+                    .color(p.subtle)
+                    .small(),
             );
         });
     });
@@ -1851,12 +2058,7 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
             );
         }
         if resp.clicked() {
-            if active {
-                view.asc = !view.asc;
-            } else {
-                view.key = key;
-                view.asc = key == SortKey::Name;
-            }
+            view.sort_by(key);
         }
     }
     ui.painter().text(
@@ -1872,6 +2074,7 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
         Stroke::new(1.0_f32, p.border),
     );
 
+    let mut rows = Rows::new(view);
     let Some(order) = &view.order else { return };
     if order.ids.is_empty() {
         ui.add_space(12.0);
@@ -1879,12 +2082,6 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
         return;
     }
     let ids = &order.ids;
-    let selected = view.selected;
-    let hover = view.hover;
-    let mut new_selected = selected;
-    let mut new_hover = None;
-    let scroll_to = std::mem::take(&mut view.scroll_to_selected);
-    let can_drill = view.can_drill();
     ui.spacing_mut().item_spacing.y = 0.0;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -1893,12 +2090,14 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                 let n = tree.node(id);
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-                let is_sel = selected == Some(id);
-                let hot = resp.hovered() || hover == Some(id);
+                let is_sel = rows.selected == Some(id);
+                let hot = resp.hovered() || rows.hover == Some(id);
                 if is_sel {
-                    ui.painter().rect_filled(rect, CornerRadius::same(env.rounding()), p.sel_bg);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(2), p.sel_bg);
                 } else if hot {
-                    ui.painter().rect_filled(rect, CornerRadius::same(env.rounding()), p.hover);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(2), p.hover);
                 }
                 let fg = if is_sel { p.sel_fg } else { p.text };
                 let sub = if is_sel { p.sel_fg } else { p.subtle };
@@ -1911,12 +2110,12 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                 if n.kind() == Kind::File {
                     ui.painter().rect_stroke(
                         sw,
-                        CornerRadius::same(env.rounding()),
+                        CornerRadius::same(2),
                         Stroke::new(1.5_f32, color),
                         StrokeKind::Inside,
                     );
                 } else {
-                    ui.painter().rect_filled(sw, CornerRadius::same(env.rounding()), color);
+                    ui.painter().rect_filled(sw, CornerRadius::same(2), color);
                 }
                 let label = node_label(env, tree, id);
                 let (galley, cut) = elided(
@@ -1943,7 +2142,7 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                     );
                     ui.painter().rect_filled(
                         track,
-                        CornerRadius::same(env.rounding()),
+                        CornerRadius::same(2),
                         if is_sel {
                             p.sel_fg.gamma_multiply(0.35)
                         } else {
@@ -1963,7 +2162,7 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                     );
                     ui.painter().rect_filled(
                         fill,
-                        CornerRadius::same(env.rounding()),
+                        CornerRadius::same(2),
                         if is_sel { p.sel_fg } else { p.accent },
                     );
                 }
@@ -1991,59 +2190,125 @@ fn list_ui(ui: &mut Ui, env: Env, res: &ScanResult, view: &mut View, act: &mut A
                         sub,
                     );
                 }
-                resp.widget_info(|| {
-                    WidgetInfo::labeled(
-                        WidgetType::Button,
-                        true,
-                        format!(
-                            "{label}, {}, {} {}",
-                            format_size(n.size, g),
-                            format_count(tree.files(id), g),
-                            env.t("Files")
-                        ),
-                    )
-                });
-                if scroll_to && is_sel {
-                    resp.scroll_to_me(None);
-                }
-                if resp.hovered() {
-                    new_hover = Some(id);
-                    if n.is_dir() {
-                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                    }
-                }
-                if resp.clicked() {
-                    new_selected = Some(id);
-                    if n.is_dir() && can_drill {
-                        act.drill.push(id);
-                    }
-                }
-                if resp.double_clicked() && !n.is_dir() {
-                    act.open = Some(Some(id));
-                }
-                let resp = if cut && n.kind() != Kind::Other {
-                    resp.on_hover_text(&label)
-                } else if n.kind() == Kind::Other {
-                    resp.on_hover_text(env.t(
-                        "Smaller files are grouped to save memory. Their count and total size are exact.",
-                    ))
-                } else {
-                    resp
-                };
-                resp.context_menu(|ui| {
-                    if ui.button(env.t("Open in file manager")).clicked() {
-                        act.open = Some(Some(id));
-                        ui.close();
-                    }
-                    if n.kind() != Kind::Other && ui.button(env.t("Copy path")).clicked() {
-                        act.copy = Some(Some(id));
-                        ui.close();
-                    }
-                });
+                rows.events(ui, env, tree, id, &label, cut, resp, act);
             }
         });
-    view.selected = new_selected;
-    view.hover_next = new_hover.or(view.hover_next);
+    rows.finish(view);
+}
+
+/// Heading of the list: the full path at the scan root, the folder name below it.
+fn list_title(res: &ScanResult, view: &View) -> String {
+    if view.stack.len() == 1 {
+        res.root.display().to_string()
+    } else {
+        res.tree.name(view.cur()).into_owned()
+    }
+}
+
+fn list_summary(env: Env, tree: &Tree, cur: u32) -> String {
+    let g = env.german();
+    let size = tree.node(cur).size;
+    format!(
+        "{} ({})  •  {} {}",
+        format_size(size, g),
+        format_exact(size, g),
+        format_count(tree.files(cur), g),
+        env.t("Files")
+    )
+}
+
+/// What the rows of either list style do with the pointer and the selection.
+struct Rows {
+    selected: Option<u32>,
+    hover: Option<u32>,
+    new_selected: Option<u32>,
+    new_hover: Option<u32>,
+    scroll_to: bool,
+    can_drill: bool,
+}
+
+impl Rows {
+    fn new(view: &mut View) -> Self {
+        Self {
+            selected: view.selected,
+            hover: view.hover,
+            new_selected: view.selected,
+            new_hover: None,
+            scroll_to: std::mem::take(&mut view.scroll_to_selected),
+            can_drill: view.can_drill(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn events(
+        &mut self,
+        ui: &mut Ui,
+        env: Env,
+        tree: &Tree,
+        id: u32,
+        label: &str,
+        cut: bool,
+        resp: egui::Response,
+        act: &mut Actions,
+    ) {
+        let g = env.german();
+        let n = tree.node(id);
+        let is_sel = self.selected == Some(id);
+        resp.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                true,
+                format!(
+                    "{label}, {}, {} {}",
+                    format_size(n.size, g),
+                    format_count(tree.files(id), g),
+                    env.t("Files")
+                ),
+            )
+        });
+        if self.scroll_to && is_sel {
+            resp.scroll_to_me(None);
+        }
+        if resp.hovered() {
+            self.new_hover = Some(id);
+            if n.is_dir() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+        }
+        if resp.clicked() {
+            self.new_selected = Some(id);
+            if n.is_dir() && self.can_drill {
+                act.drill.push(id);
+            }
+        }
+        if resp.double_clicked() && !n.is_dir() {
+            act.open = Some(Some(id));
+        }
+        let resp = if cut && n.kind() != Kind::Other {
+            resp.on_hover_text(label)
+        } else if n.kind() == Kind::Other {
+            resp.on_hover_text(env.t(
+                "Smaller files are grouped to save memory. Their count and total size are exact.",
+            ))
+        } else {
+            resp
+        };
+        resp.context_menu(|ui| {
+            if ui.button(env.t("Open in file manager")).clicked() {
+                act.open = Some(Some(id));
+                ui.close();
+            }
+            if n.kind() != Kind::Other && ui.button(env.t("Copy path")).clicked() {
+                act.copy = Some(Some(id));
+                ui.close();
+            }
+        });
+    }
+
+    fn finish(self, view: &mut View) {
+        view.selected = self.new_selected;
+        view.hover_next = self.new_hover.or(view.hover_next);
+    }
 }
 
 // ----- chart ---------------------------------------------------------------------------
@@ -2053,7 +2318,11 @@ fn tooltip_ui(ui: &mut Ui, env: Env, tree: &Tree, id: u32, parent: u32) {
     let n = tree.node(id);
     let parent_size = tree.node(parent).size;
     ui.set_max_width(340.0);
-    ui.label(RichText::new(node_label(env, tree, id)).strong());
+    ui.label(
+        RichText::new(node_label(env, tree, id))
+            .strong()
+            .color(env.p.text),
+    );
     ui.label(format!(
         "{}: {} ({})",
         env.t("Size"),
@@ -2171,10 +2440,25 @@ fn chart_ui(
                     .map(|t| first + t.index as u32);
             }
             let radius = CornerRadius::same(env.rounding());
-            for t in &cache.tiles {
+            for (rank, t) in cache.tiles.iter().enumerate() {
                 let id = first + t.index as u32;
                 let r = inset(t);
                 if r.width() < 2.0 || r.height() < 2.0 {
+                    continue;
+                }
+                if env.phantom() {
+                    let hot =
+                        hovered == Some(id) || (hovered.is_none() && listed_hover == Some(id));
+                    surface::tile(
+                        &painter,
+                        env,
+                        r,
+                        rank,
+                        tree.node(id).kind() == Kind::Other,
+                        hot,
+                        &node_label(env, tree, id),
+                        &format_size(tree.node(id).size, env.german()),
+                    );
                     continue;
                 }
                 let base = swatch_color(env, tree, id, cur);
@@ -2268,13 +2552,29 @@ fn chart_ui(
                 };
                 let hot =
                     hovered_arc == Some(i) || (hovered.is_none() && listed_hover == Some(arc.node));
+                let angles = (arc.start_angle - FRAC_PI_2, arc.end_angle - FRAC_PI_2);
+                if env.phantom() {
+                    let other = tree.node(arc.node).kind() == Kind::Other;
+                    let fill = surface::arc_fill(arc.color_idx, arc.depth, i, other);
+                    let line = if p.dark { phantom::PAPER } else { phantom::INK };
+                    let line = Stroke::new(2.0_f32, line);
+                    paint_arc_sector(&painter, center, r0, r1, angles.0, angles.1, fill, fill);
+                    surface::arc_outline(&painter, center, (r0, r1), angles, line);
+                    if hot {
+                        for (width, color) in [(6.0_f32, phantom::RED_HOT), (2.0, phantom::PAPER)] {
+                            let line = Stroke::new(width, color);
+                            surface::arc_outline(&painter, center, (r0, r1), angles, line);
+                        }
+                    }
+                    continue;
+                }
                 paint_arc_sector(
                     &painter,
                     center,
                     r0,
                     r1,
-                    arc.start_angle - FRAC_PI_2,
-                    arc.end_angle - FRAC_PI_2,
+                    angles.0,
+                    angles.1,
                     if hot {
                         base
                     } else {
@@ -2283,11 +2583,6 @@ fn chart_ui(
                     p.canvas_bg,
                 );
             }
-            painter.circle_filled(
-                center,
-                inner_r - 2.0,
-                if hub_hot { p.hover } else { p.panel_bg },
-            );
             let hub_name = if view.stack.len() == 1 {
                 res.root.file_name().map_or_else(
                     || res.root.display().to_string(),
@@ -2296,22 +2591,32 @@ fn chart_ui(
             } else {
                 tree.name(cur).into_owned()
             };
-            let hub_clip =
-                painter.with_clip_rect(Rect::from_center_size(center, Vec2::splat(inner_r * 1.8)));
-            hub_clip.text(
-                center - Vec2::new(0.0, 8.0),
-                Align2::CENTER_CENTER,
-                hub_name,
-                FontId::proportional(11.5),
-                p.subtle,
-            );
-            hub_clip.text(
-                center + Vec2::new(0.0, 9.0),
-                Align2::CENTER_CENTER,
-                format_size(node.size, env.german()),
-                FontId::proportional(12.5),
-                p.text,
-            );
+            if env.phantom() {
+                let size = format_size(node.size, env.german());
+                surface::hub(&painter, center, inner_r, hub_hot, &hub_name, &size);
+            } else {
+                painter.circle_filled(
+                    center,
+                    inner_r - 2.0,
+                    if hub_hot { p.hover } else { p.panel_bg },
+                );
+                let hub_clip = painter
+                    .with_clip_rect(Rect::from_center_size(center, Vec2::splat(inner_r * 1.8)));
+                hub_clip.text(
+                    center - Vec2::new(0.0, 8.0),
+                    Align2::CENTER_CENTER,
+                    hub_name,
+                    FontId::proportional(11.5),
+                    p.subtle,
+                );
+                hub_clip.text(
+                    center + Vec2::new(0.0, 9.0),
+                    Align2::CENTER_CENTER,
+                    format_size(node.size, env.german()),
+                    FontId::proportional(12.5),
+                    p.text,
+                );
+            }
             if resp.clicked() && view.can_drill() {
                 if let Some(i) = hovered_arc
                     && tree.node(arcs[i].node).is_dir()
