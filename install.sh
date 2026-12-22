@@ -2,7 +2,14 @@
 set -euo pipefail
 dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 root="${CARGO_HOME:-$HOME/.cargo}"
-cargo install --path "$dir" --locked --force --root "$root"
+if [ -f "$dir/Cargo.toml" ]; then
+    cargo install --path "$dir" --locked --force --root "$root"
+else
+    # A release archive holds the finished program instead of the source.
+    mkdir -p "$root/bin"
+    install -m755 "$dir/ricesack" "$root/bin/.ricesack.new"
+    mv -f "$root/bin/.ricesack.new" "$root/bin/ricesack"
+fi
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 icons="$data/icons/hicolor"
 mkdir -p "$data/applications" "$icons/scalable/apps"
