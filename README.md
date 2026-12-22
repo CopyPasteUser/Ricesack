@@ -4,28 +4,24 @@
 
 # RiceSack
 
-**How heavy is your rice sack? A small Rust disk usage analyzer with three desktop personalities.**
+**How heavy is your rice sack? A small disk usage analyzer with four desktop looks.**
 
-A lightweight Linux disk usage analyzer (Rust + egui) with interactive Treemap and Sunburst views,
-following the rice of [RiceBowl](https://github.com/CopyPasteUser/Ricebowl).
-Part of the Riceware suite, next to [RiceField](https://github.com/CopyPasteUser/Ricefield),
-[Taskotto](https://github.com/CopyPasteUser/Taskotto),
-[Ricepaper](https://github.com/CopyPasteUser/Ricepaper),
-[RiceView](https://github.com/CopyPasteUser/Riceview),
-[RiceCalc](https://github.com/CopyPasteUser/Ricecalc) and
-[RiceBale](https://github.com/CopyPasteUser/Ricebale).
+Shows what fills your disk as a list, a treemap or a sunburst. Written in Rust (egui); follows the
+rice of [RiceBowl](https://github.com/CopyPasteUser/Ricebowl) and works fine without it.
 
-[Features](#features) - [Skins](#skins) - [Shortcuts](#shortcuts) - [Install](#install) - [Configuration](#configuration)
+[Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Skins](#skins) · [Configuration](#configuration)
 
-**Linux** - **X11 and Wayland** - **MIT licensed**
+**Linux** · **X11 and Wayland** · **MIT licensed**
 
 </div>
 
-| Windows 10 (Treemap) | XP Luna (Treemap) | macOS (Sunburst) |
-| :---: | :---: | :---: |
-| [![Windows 10 skin](docs/screenshots/windows10.png)](docs/screenshots/windows10.png) | [![XP Luna skin](docs/screenshots/luna.png)](docs/screenshots/luna.png) | [![macOS skin](docs/screenshots/macos.png)](docs/screenshots/macos.png) |
+| Windows 10 | XP Luna |
+| :---: | :---: |
+| [![RiceSack in the Windows 10 look](docs/screenshots/windows10.png)](docs/screenshots/windows10.png) | [![RiceSack in the XP Luna look](docs/screenshots/luna.png)](docs/screenshots/luna.png) |
+| **Meridian (macOS-like)** | **Phantom** |
+| [![RiceSack in the Meridian look](docs/screenshots/macos.png)](docs/screenshots/macos.png) | [![RiceSack in the Phantom look](docs/screenshots/phantom.png)](docs/screenshots/phantom.png) |
 
-Every picture is an unedited capture of the running app.
+<sub>Captures of the running app under RiceBowl, 22 December 2026, with example files.</sub>
 
 ## Features
 
@@ -56,6 +52,19 @@ Every picture is an unedited capture of the running app.
 - **Accessibility & Identity:** AccessKit names on all buttons, list rows and sort headers;
   original blue Riceware sack icon (`assets/icons/`); Wayland app id `ricesack`.
 
+## Install
+
+Needs a current [Rust toolchain](https://rustup.rs/) and an X11 or Wayland session.
+
+```bash
+git clone https://github.com/CopyPasteUser/Ricesack.git
+cd Ricesack
+./install.sh     # cargo install to ~/.cargo/bin, desktop entry and icons in ~/.local/share
+ricesack [folder]
+```
+
+Develop with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+
 ## Shortcuts
 
 Labels show `Ctrl` (German UI shows `Strg` / `Umschalt` / `Entf`).
@@ -80,22 +89,31 @@ Labels show `Ctrl` (German UI shows `Strg` / `Umschalt` / `Entf`).
   Treemap/Sunburst canvas and status bar. Complete light and dark palettes.
 - **Luna**: XP-style beige menu bar (`File` / `View` / `Help`), toolbar, breakdown list and status
   bar with a classic Luna-toned chart palette. Stays light, like XP.
-- **Mac (Meridian)**: rounded top toolbar, clean sidebar and harmonious vibrant chart palette.
+- **Meridian (macOS-like)**: rounded top toolbar, clean sidebar and harmonious vibrant chart palette.
   Complete light and dark palettes.
+- **Phantom**: original red, black and white comic look with its own title bar, window buttons and
+  slanted controls.
 - **System**: follows the active RiceBowl rice live: explicit `RICEBOWL_RICE` / `RICEBOWL_THEME`,
   then `base_theme` from `RICEBOWL_RICEFIELD_THEME_FILE`, then `RICEBOWL_DE_RECIPE`, falling back
   to Windows 10.
 
-### What is approximate
+## Configuration
+
+Settings live in `~/.config/ricesack/config.toml` (skin, language, appearance, default view).
+Environment overrides: `RICEBOWL_RICE=<windows10|luna|macos|phantom>` selects a skin;
+`RICEBOWL_COLOR_SCHEME=prefer-dark` requests dark mode while Appearance is set to Automatic.
+
+## Limits
 
 The skins are original drawings that imitate the layout and colours of their models. They do not
 use any Microsoft or Apple assets, fonts or logos, and they are not pixel-exact copies.
-Window title bars and window buttons come from the compositor (the rice), not from RiceSack.
+Window title bars and buttons come from the compositor, except in Phantom, where RiceSack draws its own.
 Apparent file sizes (`stat::len`) are reported rather than filesystem block allocations, and
 symbolic links are intentionally skipped to avoid double-counting or loops. Read-only analyzer
 (no built-in file deletion). Folders that cannot be read are counted, not hidden.
 
-## Measured memory and startup
+<details>
+<summary><b>Measured memory and startup</b></summary>
 
 Measured with `ricesack --scan-bench ~` (release build, one run of a headless scan, peak RSS
 `VmHWM` read from `/proc/self/status`) on the development machine:
@@ -115,32 +133,24 @@ ricesack --scan-bench ~       # scan without a window, print counters, time and 
 RICESACK_TRACE_STARTUP=1 ricesack
 ```
 
-## Install
+</details>
 
-Needs a current [Rust toolchain](https://rustup.rs/) and an X11 or Wayland session.
-
-```bash
-git clone https://github.com/CopyPasteUser/Ricesack.git
-cd Ricesack
-./install.sh     # cargo install to ~/.cargo/bin, desktop entry and icons in ~/.local/share
-ricesack [folder]
-```
-
-Develop with `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
-
-## Configuration
-
-Settings live in `~/.config/ricesack/config.toml` (skin, language, appearance, default view).
-Environment overrides: `RICEBOWL_RICE=<windows10|luna|macos>` selects a skin;
-`RICEBOWL_COLOR_SCHEME=prefer-dark` requests dark mode while Appearance is set to Automatic.
-
-## Dependencies
+<details>
+<summary><b>Dependencies</b></summary>
 
 Zero extra heavy dependencies and no GTK.
 
 - `eframe` / `egui` 0.33 (`glow`, `x11`, `wayland`, `accesskit`) — matches the Riceware suite.
 - `libc` 0.2 — `PR_SET_PDEATHSIG` for the `gdbus monitor` child in `system_scheme.rs`.
 - `serde` / `toml` — configuration persistence.
+
+</details>
+
+## Riceware
+
+RiceSack is part of the Riceware suite for [RiceBowl](https://github.com/CopyPasteUser/Ricebowl):
+[RiceField](https://github.com/CopyPasteUser/Ricefield) · [Taskotto](https://github.com/CopyPasteUser/Taskotto) · [Ricepaper](https://github.com/CopyPasteUser/Ricepaper) ·
+[RiceView](https://github.com/CopyPasteUser/Riceview) · [RiceCalc](https://github.com/CopyPasteUser/Ricecalc) · [RiceBale](https://github.com/CopyPasteUser/Ricebale)
 
 ## License
 
