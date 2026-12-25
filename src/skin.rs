@@ -281,8 +281,46 @@ fn system_font(pattern: &str) -> Option<Vec<u8>> {
     fs::read(path).ok()
 }
 
+pub fn palette_with_override(
+    skin: Theme,
+    dark: bool,
+    custom: Option<&crate::active_theme::ActiveTheme>,
+) -> Palette {
+    let mut p = palette(skin, dark);
+    let Some(active) = custom.filter(|t| t.use_custom_palette) else {
+        return p;
+    };
+    let c = |s: &str, fallback: Color32| {
+        crate::active_theme::parse_hex_color(s)
+            .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+            .unwrap_or(fallback)
+    };
+    p.dark = active.color_mode == "dark";
+    p.chrome = c(&active.palette.surface, p.chrome);
+    p.menu_bar = c(&active.palette.surface_alt, p.menu_bar);
+    p.panel_bg = p.menu_bar;
+    p.menu_bg = p.menu_bar;
+    p.status_bg = p.menu_bar;
+    p.canvas_bg = c(&active.palette.canvas, p.canvas_bg);
+    p.text = c(&active.palette.text, p.text);
+    p.subtle = c(&active.palette.subtle, p.subtle);
+    p.border = c(&active.palette.border, p.border);
+    p.accent = c(&active.palette.accent, p.accent);
+    p.sel_bg = p.accent;
+    p.hover = p.accent;
+    p.menu_hl = p.accent;
+    p.sel_fg = c(&active.palette.accent_text, p.sel_fg);
+    p.menu_hl_text = p.sel_fg;
+    p.error = c(&active.palette.error, p.error);
+    p.radius = active.palette.corner_radius;
+    p
+}
+
 pub fn apply_visuals(ctx: &egui::Context, skin: Theme, dark: bool) {
-    let p = palette(skin, dark);
+    apply_visuals_with_palette(ctx, skin, palette(skin, dark));
+}
+
+pub fn apply_visuals_with_palette(ctx: &egui::Context, skin: Theme, p: Palette) {
     let mut visuals = if p.dark {
         egui::Visuals::dark()
     } else {

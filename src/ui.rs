@@ -259,6 +259,8 @@ pub struct RicesackApp {
     system_dark: Option<bool>,
     initial_scheme_rx: Option<mpsc::Receiver<Option<bool>>>,
     _scheme_watcher: system_scheme::Watcher,
+    active_theme: Option<crate::active_theme::ActiveTheme>,
+    theme_watcher: Option<crate::active_theme::Watcher>,
     was_focused: bool,
 
     root_path: Option<PathBuf>,
@@ -352,6 +354,8 @@ impl RicesackApp {
             system_dark,
             initial_scheme_rx: Some(initial_scheme_rx),
             _scheme_watcher: system_scheme::Watcher::start(ctx.clone()),
+            active_theme: crate::active_theme::load(),
+            theme_watcher: crate::active_theme::Watcher::start(ctx.clone()),
             was_focused: true,
             root_path: None,
             phase: Phase::Empty,
@@ -393,7 +397,13 @@ impl RicesackApp {
         Env {
             lang: self.lang,
             skin: self.skin,
-            p: skin::palette(self.skin, self.dark),
+            p: skin::palette_with_override(
+                self.skin,
+                self.dark,
+                (self.settings.theme == Theme::System)
+                    .then_some(self.active_theme.as_ref())
+                    .flatten(),
+            ),
             colors: skin::chart_colors(self.skin, self.dark),
         }
     }
@@ -438,14 +448,23 @@ impl RicesackApp {
     fn apply_theme_and_dark(&mut self, ctx: &egui::Context) {
         self.dark = Self::compute_dark(self.skin, self.settings.appearance, self.system_dark, ctx);
         skin::load_fonts_async(ctx.clone(), self.skin);
-        skin::apply_visuals(ctx, self.skin, self.dark);
+        let custom = (self.settings.theme == Theme::System)
+            .then_some(self.active_theme.as_ref())
+            .flatten();
+        skin::apply_visuals_with_palette(
+            ctx,
+            self.skin,
+            skin::palette_with_override(self.skin, self.dark, custom),
+        );
     }
 
     /// Re-detects the active rice (cheap, event driven) and re-applies the
     /// skin only when the resolved skin actually changed.
     fn refresh_skin(&mut self, ctx: &egui::Context) {
+        let next_active = crate::active_theme::load();
         let next = self.settings.theme.resolve(config::detect_rice());
-        if next != self.skin {
+        if next != self.skin || next_active != self.active_theme {
+            self.active_theme = next_active;
             self.skin = next;
             self.apply_theme_and_dark(ctx);
             ctx.request_repaint();
@@ -479,6 +498,9 @@ impl RicesackApp {
                 Err(mpsc::TryRecvError::Disconnected) => self.initial_scheme_rx = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
+        }
+        if self.theme_watcher.as_ref().is_some_and(|w| w.take_changed()) {
+            self.refresh_skin(ctx);
         }
         if let Some(dark) = self._scheme_watcher.take_change() {
             self.refresh_skin(ctx);
