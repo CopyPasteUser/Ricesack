@@ -793,13 +793,10 @@ impl RicesackApp {
             }
         });
         ui.menu_button(self.t("Language"), |ui| {
-            for (lang, key) in [
-                (Language::Auto, "Automatic"),
-                (Language::English, "English"),
-                (Language::German, "German"),
-            ] {
+            for lang in Language::ALL {
+                let label = crate::i18n::language_menu_label(self.lang, lang);
                 if ui
-                    .selectable_label(self.settings.language == lang, self.t(key))
+                    .selectable_label(self.settings.language == lang, label)
                     .clicked()
                 {
                     self.settings.language = lang;
