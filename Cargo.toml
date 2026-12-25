@@ -8,7 +8,7 @@ description = "A lightweight riceable disk usage analyzer for the RiceBowl deskt
 repository = "https://github.com/CopyPasteUser/Ricesack"
 
 [dependencies]
-riceware-core = { git = "https://github.com/CopyPasteUser/riceware-core.git", rev = "8ab9a65dda1f2ad02d4f063da6095c93841ca004" }
+riceware-core = { git = "https://github.com/CopyPasteUser/Ricebowl.git", rev = "832c296d97e9225eac85823c9cb9de0d27e8a50d" }
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "accesskit"] }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
